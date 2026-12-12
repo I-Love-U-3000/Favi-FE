@@ -140,7 +140,10 @@ export const profileAPI = {
     const q: string[] = [];
     if (typeof withinLastMinutes === "number") q.push(`withinLastMinutes=${withinLastMinutes}`);
     const qs = q.length ? `?${q.join("&")}` : "";
-    return fetchWrapper.get<ProfileResponse[]>(`/profiles/online-friends${qs}`, true);
+    // Backend trả dạng phân trang { data: [...] }; vẫn chấp nhận mảng thuần.
+    return fetchWrapper
+      .get<ProfileResponse[] | { data?: ProfileResponse[] }>(`/profiles/online-friends${qs}`, true)
+      .then((r) => (Array.isArray(r) ? r : r?.data ?? []));
   },
 
   heartbeat: () => fetchWrapper.post<{ message: string; lastActiveAt: string }>("/profiles/heartbeat", undefined, true),
