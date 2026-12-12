@@ -95,10 +95,12 @@ export const postAPI = {
       await fetchWrapper.get<any>(`/Posts/profile/${profileId}?page=${page}&pageSize=${pageSize}`)
     ),
 
-  getFeed: async (page = 1, pageSize = 20) =>
-    camelize<PagedResult<PostResponse>>(
-      await fetchWrapper.get<any>(`/Posts/feed?page=${page}&pageSize=${pageSize}`, true)
-    ),
+  getFeed: async (page = 1, pageSize = 20): Promise<PagedResult<PostResponse>> => {
+    const response = camelize<PagedResult<PostResponse> & { data?: PostResponse[]; size?: number }>(
+      await fetchWrapper.get<any>(`/Posts/feed?page=${page}&size=${pageSize}&pageSize=${pageSize}`, true)
+    );
+    return { ...response, items: response.data ?? response.items ?? [], pageSize: response.size ?? response.pageSize };
+  },
 
   getFeedWithReposts: async (page = 1, pageSize = 20) =>
     camelize<PagedResult<FeedItemDto>>(

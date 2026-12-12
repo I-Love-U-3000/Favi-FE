@@ -197,7 +197,15 @@ export type ReactionSummaryDto = {
   currentUserReaction?: ReactionType | null;
 };
 
+export type FeedReasonDto = {
+  code: 'taste' | 'social' | 'explore' | 'new';
+  clusterId?: string | null;
+  clusterLabel?: string | null;
+  text: string;
+};
+
 export type PostResponse = {
+  reason?: FeedReasonDto | null;
   id: string; // Guid
   authorProfileId: string; // Guid
   caption?: string | null;

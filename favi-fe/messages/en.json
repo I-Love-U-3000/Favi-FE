@@ -52,6 +52,13 @@
         "UsernameNoVietnamese": "Username cannot contain Vietnamese diacritics."
     },
     "HomePage": {
+        "FeedReason": {
+            "taste": "Matches your taste ''{label}''",
+            "tasteFallback": "Matches your taste",
+            "social": "From someone you follow",
+            "explore": "A new post finding its audience",
+            "new": "New post"
+        },
         "LoginRequired": "Please sign in to view your feed.",
         "LoadFeedFailed": "Failed to load feed",
         "SearchPlaceholder": "Search photos, captions, tags…",

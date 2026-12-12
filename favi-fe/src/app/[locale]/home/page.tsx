@@ -19,6 +19,7 @@ import ReportDialog from "@/components/ReportDialog";
 import StoryFeedStrip from "@/components/StoryFeedStrip";
 import PostReactorsDialog from "@/components/PostReactorsDialog";
 import OnlineFriends from "@/components/OnlineFriends";
+import FeedReasonChip from "@/components/FeedReasonChip";
 
 type PrivacyKind = "Public" | "Followers" | "Private";
 
@@ -538,6 +539,7 @@ function PostListItem({ post }: { post: PostResponse }) {
 
             {/* Content column */}
             <div className="flex flex-col gap-3">
+              <FeedReasonChip reason={post.reason} />
               {/* Description box (no border, heavy text) */}
               {post.caption && (
                 <div

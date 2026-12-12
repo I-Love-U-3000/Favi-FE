@@ -52,6 +52,13 @@
     "UsernameNoVietnamese": "Username không được chứa dấu tiếng Việt."
   },
   "HomePage": {
+    "FeedReason": {
+      "taste": "Giống gu ''{label}''",
+      "tasteFallback": "Giống gu của bạn",
+      "social": "Từ người bạn theo dõi",
+      "explore": "Bài mới đang tìm khán giả",
+      "new": "Bài mới"
+    },
     "LoginRequired": "Vui lòng đăng nhập để xem bảng feed của bạn.",
     "LoadFeedFailed": "Không thể tải bảng feed.",
     "SearchPlaceholder": "Tìm ảnh, chú thích, thẻ...",
