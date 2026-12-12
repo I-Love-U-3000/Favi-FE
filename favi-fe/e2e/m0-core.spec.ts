@@ -9,9 +9,9 @@ test('M0: register, login, seed feed, open post and Like', async ({ page }) => {
   const card = page.getByRole('article').filter({ has: page.locator('img[src^="/seed-assets/"]') }).first();
   await expect(card).toBeVisible();
   await expectLoadedImages(page, 'article img[src^="/seed-assets/"]');
-  await card.getByRole('button', { name: en.HomePage.CommentsLabel, exact: true }).click();
+  await card.getByTitle(en.HomePage.CommentsLabel, { exact: true }).click();
   await expect(page).toHaveURL(/\/en\/posts\//);
-  const count = page.getByRole('button', { name: /^(View reactions|No reactions yet)$/ });
+  const count = page.getByTitle(/^(View reactions|No reactions yet)$/);
   await expect(count).toBeVisible();
   const before = Number((await count.textContent())?.trim());
   expect(Number.isFinite(before)).toBe(true);

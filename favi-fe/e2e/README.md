@@ -28,12 +28,16 @@ automatic retries. Keep the shared backend and FE server running afterward.
 ## C23 local verification
 
 - `playwright test --list`: three tests discovered.
-- One Edge run reached the real app/API; all three tests failed at locators:
-  M0 clicked the image viewer instead of opening a post; M2 matched the toast
-  notification region. Locators were corrected to the Comments button and
-  regions within main. The suite was not rerun, per the one-run task limit.
+- M0 opens the post through the Comments title and reads the reaction count
+  by title (its accessible name is the numeric count).
+- M2 waits for onboarding/profile/lock responses, anchors the locked cluster
+  by ID across reordering, and checks deleted chip text exactly so remaining
+  labels with numeric suffixes do not produce false failures.
 - `tsc --noEmit -p .` is blocked by existing JSON content in
   `tsconfig.server.ts` (syntax errors). A TypeScript API check excluding that
   malformed file reported zero E2E/config diagnostics; unrelated diagnostics
   remain outside C23 scope.
 - Existing `tests/feed-reason.cjs` and `tests/taste-onboarding.cjs` pass.
+- Stabilization runs on 2026-12-13 passed each flow individually, but have
+  not achieved 3/3 in one run. Later runs show `Failed to fetch` on real
+  post/feed pages and missing profile responses; the cause is unconfirmed.

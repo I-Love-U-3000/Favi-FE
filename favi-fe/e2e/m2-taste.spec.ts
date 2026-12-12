@@ -24,14 +24,23 @@ for (const locale of ['vi', 'en'] as const) {
       expect(indices).toHaveLength(6);
       for (const index of indices) await choices.nth(index).click();
       await expect(page.locator('button[aria-pressed="true"]')).toHaveCount(6);
+      const submitResponse = page.waitForResponse(response =>
+        response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/taste/onboarding',
+        { timeout: 45_000 }
+      );
       await page.getByRole('button', { name: messages.TasteOnboarding.continue, exact: true }).click();
+      expect((await submitResponse).ok()).toBeTruthy();
       await expect(page).toHaveURL(new RegExp(`/${locale}/home`));
       await expectFeedReasons(page);
       const tasteLink = page.getByTestId('feed-reason').getByRole('link').first();
       await expect(tasteLink).toBeVisible();
+      const profileResponse = page.waitForResponse(response =>
+        response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/taste/profile'
+      );
       await tasteLink.click();
+      expect((await profileResponse).ok()).toBeTruthy();
       await expect(page).toHaveURL(new RegExp(`/${locale}/taste`));
-      const clusters = page.getByRole('main').getByRole('region');
+      const clusters = page.locator('section[id^="cluster-"]');
       await expect(clusters.first()).toBeVisible();
       const first = clusters.first();
       const clusterId = await first.getAttribute('id');
@@ -39,15 +48,21 @@ for (const locale of ['vi', 'en'] as const) {
       const heading = first.getByRole('heading', { level: 2 });
       await expect(heading).not.toHaveText('');
       await expect(heading).not.toHaveText(t.unnamed);
+      const lockResponse = page.waitForResponse(response =>
+        response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname === `/api/taste/clusters/${clusterId!.slice('cluster-'.length)}`
+      );
       await first.getByRole('button', { name: t.lock, exact: true }).click();
-      await expect(first.getByRole('button', { name: t.unlock, exact: true })).toBeEnabled();
+      expect((await lockResponse).ok()).toBeTruthy();
+      await expect(page.locator(`[id="${clusterId}"]`).getByRole('button', { name: t.unlock, exact: true }))
+        .toHaveAttribute('aria-pressed', 'true');
       await page.reload();
       const locked = page.locator(`[id="${clusterId}"]`);
       await expect(locked.getByRole('button', { name: t.unlock, exact: true })).toHaveAttribute('aria-pressed', 'true');
       const keyword = locale === 'en' ? 'cat' : 'mèo';
       await page.getByRole('textbox', { name: t.keyword, exact: true }).fill(keyword);
       await page.getByRole('button', { name: t.addKeyword, exact: true }).click();
-      await expect(page.getByRole('region', { name: keyword, exact: true })).toBeVisible();
+      await expect(clusters.filter({ has: page.getByRole('heading', { name: keyword, exact: true }) })).toBeVisible();
       await expect(page.getByRole('button', { name: t.refresh, exact: true })).toBeEnabled();
       const deleted = clusters.first();
       const deletedName = (await deleted.getByRole('heading', { level: 2 }).innerText()).trim();
@@ -58,7 +73,8 @@ for (const locale of ['vi', 'en'] as const) {
       await expect(page.getByRole('button', { name: t.refresh, exact: true })).toBeEnabled();
       await page.goto(`/${locale}/home`);
       await expectFeedReasons(page);
-      await expect(page.getByTestId('feed-reason').filter({ hasText: deletedName })).toHaveCount(0);
+      const deletedReason = messages.HomePage.FeedReason.taste.replace('{label}', deletedName);
+      await expect(page.getByTestId('feed-reason').getByText(deletedReason, { exact: true })).toHaveCount(0);
       await expect(page.getByTestId('feed-reason').locator(`a[href$="#${deletedId}"]`)).toHaveCount(0);
     });
   });
