@@ -25,8 +25,9 @@ async function uploadProfileAsset(path: string, file: File): Promise<PostMediaRe
   form.append("file", file);
 
   const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
+  const idempotencyKey = crypto.randomUUID();
   const doUpload = async (bearer?: string | null) => {
-    const headers = bearer ? { Authorization: `Bearer ${bearer}` } : undefined;
+    const headers = { "Idempotency-Key": idempotencyKey, ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) };
     const res = await fetch(url, { method: "POST", headers, body: form });
     return res;
   };
@@ -38,7 +39,7 @@ async function uploadProfileAsset(path: string, file: File): Promise<PostMediaRe
     if (!rt) throw new Error("No refresh token");
     const refreshRes = await fetch(`${baseUrl}/auth/refresh`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify(rt),
     });
     if (!refreshRes.ok) throw new Error("Refresh token expired");

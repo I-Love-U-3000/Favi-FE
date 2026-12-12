@@ -40,9 +40,6 @@ function persistAuth(res: AuthResponse) {
   const access = res.accessToken;
   const refresh = res.refreshToken;
 
-  console.log('=== AUTH RESPONSE FROM BACKEND ===');
-  console.log('Full response:', res);
-  console.log('Access token (first 50 chars):', access?.substring(0, 50) + '...');
 
   if (typeof window !== "undefined") {
     if (access) localStorage.setItem("access_token", access);
@@ -92,12 +89,11 @@ export const authAPI = {
     const url = `${process.env.NEXT_PUBLIC_API_URL}/auth/refresh`;
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify(rt),
     });
     if (!res.ok) throw new Error("Refresh token expired");
     const data = (await res.json()) as AuthResponse;
-    console.log('Refresh response:', data);
     persistAuth(data);
     return data;
   },
@@ -115,7 +111,6 @@ export const authAPI = {
     console.log('=== REGISTER REQUEST ===');
     console.log('Payload:', { ...payload, password: '***' });
     const res = await fetchWrapper.post<AuthResponse>("/auth/register", payload, false);
-    console.log('Register response:', res);
     // Backend returns tokens on successful registration
     if (res && res.accessToken) {
       persistAuth(res);

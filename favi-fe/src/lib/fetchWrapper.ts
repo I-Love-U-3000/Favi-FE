@@ -77,7 +77,7 @@ async function tryRefreshAndRetry<T>(
 
   const refreshRes = await fetch(String(baseUrl) + "/auth/refresh", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
     body: JSON.stringify(refreshToken), // backend nhận body là string
   });
 
@@ -93,12 +93,11 @@ async function tryRefreshAndRetry<T>(
   if (newAccess && typeof window !== "undefined") localStorage.setItem("access_token", newAccess);
   if (newRefresh && typeof window !== "undefined") localStorage.setItem("refresh_token", newRefresh);
 
+  const retryHeaders = new Headers(init.headers);
+  retryHeaders.set("Authorization", `Bearer ${newAccess}`);
   const retryInit: RequestInit = {
     ...init,
-    headers: {
-      ...(init.headers || {}),
-      Authorization: `Bearer ${newAccess}`,
-    },
+    headers: retryHeaders,
   };
 
   const retryRes = await fetch(url, retryInit);
@@ -117,7 +116,8 @@ async function request<T>(
   path: string,
   body?: RequestBody,
   auth = true,
-  customBaseUrl?: string
+  customBaseUrl?: string,
+  customHeaders?: HeadersInit
 ): Promise<ApiResponse<T>> {
   const base = customBaseUrl || baseUrl;
   if (!base && !path.startsWith("http")) throw new Error("Missing API URL");
@@ -129,10 +129,14 @@ async function request<T>(
     typeof FormData !== "undefined" && body instanceof FormData;
 
   // KHÔNG set Content-Type nếu là FormData
-  const headers: Record<string, string> = {
+  const headers = new Headers({
     ...(auth ? getAuthHeaders() : {}),
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
-  };
+  });
+  new Headers(customHeaders).forEach((value, name) => headers.set(name, value));
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !headers.has("Idempotency-Key")) {
+    headers.set("Idempotency-Key", crypto.randomUUID());
+  }
 
   const init: RequestInit = {
     method,
@@ -172,8 +176,8 @@ async function request<T>(
 
 export const fetchWrapper = {
   get:  <T>(path: string, auth = true, customBaseUrl?: string) => request<T>("GET", path, undefined, auth, customBaseUrl),
-  post: <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string) => request<T>("POST", path, body, auth, customBaseUrl),
-  put:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string) => request<T>("PUT", path, body, auth, customBaseUrl),
-  patch:<T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string) => request<T>("PATCH", path, body, auth, customBaseUrl),
-  del:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string) => request<T>("DELETE", path, body, auth, customBaseUrl),
+  post: <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("POST", path, body, auth, customBaseUrl, headers),
+  put:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("PUT", path, body, auth, customBaseUrl, headers),
+  patch:<T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("PATCH", path, body, auth, customBaseUrl, headers),
+  del:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("DELETE", path, body, auth, customBaseUrl, headers),
 };
