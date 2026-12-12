@@ -12,6 +12,37 @@
         "continue": "Continue",
         "skip": "Skip"
     },
+    "Taste": {
+        "title": "My taste",
+        "description": "These are the taste clusters that shape your feed. Lock a cluster to keep it unchanged, rename it, or remove it.",
+        "loading": "Loading your taste...",
+        "loadError": "Unable to load your taste. Please try again.",
+        "saveError": "Unable to save the change. Please try again.",
+        "refresh": "Refresh",
+        "empty": "You have no taste clusters yet. Add one from a keyword or a photo below.",
+        "unnamed": "Unnamed taste",
+        "label": "Taste name",
+        "weight": "Weight: {percent}%",
+        "viewPost": "View post",
+        "noImages": "No representative photos yet.",
+        "lock": "Lock",
+        "unlock": "Unlock",
+        "rename": "Rename",
+        "delete": "Delete",
+        "save": "Save",
+        "cancel": "Cancel",
+        "confirmDelete": "Delete the taste \"{label}\"? This cannot be undone.",
+        "lastCluster": "You need to keep at least one taste cluster, so the last one cannot be deleted.",
+        "add": "Add a taste",
+        "keyword": "Keyword, e.g. blue sea",
+        "addKeyword": "Add from keyword",
+        "imageHint": "To add a taste from a photo, open a post you like and press \"Add to my taste\".",
+        "addImage": "Add to my taste",
+        "added": "Added to your taste.",
+        "full": "You already have 5 taste clusters. Delete one before adding another.",
+        "conflict": "Your taste was changed elsewhere. Please refresh and try again.",
+        "invalid": "That input is not valid. Please check it and try again."
+    },
     "Profile": {
         "Joined": "joined",
         "Website": "website",
@@ -462,7 +493,8 @@
         "Settings": "Settings",
         "Logout": "Logout",
         "Login": "Login",
-        "Register": "Register"
+        "Register": "Register",
+        "Taste": "My taste"
     },
     "PostDialog": {
         "Title": "Create new post",

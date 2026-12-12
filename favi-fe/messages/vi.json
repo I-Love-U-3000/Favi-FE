@@ -12,6 +12,37 @@
         "continue": "Tiếp tục",
         "skip": "Bỏ qua"
     },
+    "Taste": {
+        "title": "Gu của tôi",
+        "description": "Đây là các cụm gu đang định hình bảng tin của bạn. Hãy khoá cụm để giữ nguyên, đổi tên hoặc xoá cụm.",
+        "loading": "Đang tải gu của bạn...",
+        "loadError": "Không tải được gu của bạn. Vui lòng thử lại.",
+        "saveError": "Không lưu được thay đổi. Vui lòng thử lại.",
+        "refresh": "Tải lại",
+        "empty": "Bạn chưa có cụm gu nào. Hãy thêm từ từ khoá hoặc từ ảnh bên dưới.",
+        "unnamed": "Gu chưa đặt tên",
+        "label": "Tên gu",
+        "weight": "Mức ưu tiên: {percent}%",
+        "viewPost": "Xem bài viết",
+        "noImages": "Chưa có ảnh đại diện.",
+        "lock": "Khoá",
+        "unlock": "Mở khoá",
+        "rename": "Đổi tên",
+        "delete": "Xoá",
+        "save": "Lưu",
+        "cancel": "Huỷ",
+        "confirmDelete": "Xoá gu \"{label}\"? Thao tác này không thể hoàn tác.",
+        "lastCluster": "Bạn cần giữ ít nhất một cụm gu nên không thể xoá cụm cuối cùng.",
+        "add": "Thêm gu mới",
+        "keyword": "Từ khoá, ví dụ: biển xanh",
+        "addKeyword": "Thêm từ từ khoá",
+        "imageHint": "Để thêm gu từ ảnh, hãy mở một bài viết bạn thích và bấm \"Thêm vào gu\".",
+        "addImage": "Thêm vào gu",
+        "added": "Đã thêm vào gu của bạn.",
+        "full": "Bạn đã có đủ 5 cụm gu. Hãy xoá bớt một cụm trước khi thêm mới.",
+        "conflict": "Gu của bạn vừa được thay đổi ở nơi khác. Vui lòng tải lại rồi thử lại.",
+        "invalid": "Dữ liệu không hợp lệ. Vui lòng kiểm tra và thử lại."
+    },
     "Profile": {
     "Joined": "tham gia vào",
     "Website": "trang web",
@@ -462,7 +493,8 @@
     "Settings": "Cài đặt",
     "Logout": "Đăng xuất",
     "Login": "Đăng nhập",
-    "Register": "Đăng ký"
+    "Register": "Đăng ký",
+    "Taste": "Gu của tôi"
   },
   "PostDialog": {
     "Title": "Tạo bài viết mới",

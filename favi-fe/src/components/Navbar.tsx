@@ -37,6 +37,7 @@ export default function Navbar() {
       { label: t("Profile"), href: "/profile/u_001", icon: "pi pi-user" },
       { label: "Friends", href: "/friends", icon: "pi pi-users" },
       { label: t("Settings"), href: "/settings", icon: "pi pi-cog" },
+      { label: t("Taste"), href: "/taste", icon: "pi pi-heart" },
     ];
 
     const ADMIN_NAV = [

@@ -18,6 +18,7 @@ import PostMenuDialog from "@/components/PostMenuDialog";
 import PostReactorsDialog from "@/components/PostReactorsDialog";
 import CommentReactorsDialog from "@/components/CommentReactorsDialog";
 import RelatedPosts from "@/components/RelatedPosts";
+import AddToTasteButton from "@/components/AddToTasteButton";
 
 type PrivacyKind = "Public" | "Followers" | "Private";
 
@@ -416,6 +417,7 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
                   <span className="inline-flex items-center gap-1">
                     <i className="pi pi-comments" /> {commentCount}
                   </span>
+                  <AddToTasteButton postId={post.id} />
                   <button
                     className="inline-flex items-center gap-1 hover:opacity-100"
                     title="Add to collection"
