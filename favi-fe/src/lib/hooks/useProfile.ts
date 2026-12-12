@@ -7,10 +7,28 @@ import type { UserProfile } from "@/types";
 
 type Options = {
   revalidateOnMount?: boolean; // default: only if no cache
+  authorLookup?: boolean;
 };
+
+const authorLookups = new Map<string, Promise<UserProfile | null>>();
+
+function lookupAuthor(id: string) {
+  let pending = authorLookups.get(id);
+  if (!pending) {
+    pending = profileAPI.getById(id, true).then(normalizeProfile).catch((error: unknown) => {
+      const status = (error as { status?: number })?.status;
+      if (status === 404 || status === 403) return null;
+      authorLookups.delete(id);
+      throw error;
+    });
+    authorLookups.set(id, pending);
+  }
+  return pending;
+}
 
 export function useProfile(profileId: string | undefined | null, opts?: Options) {
   const id = profileId ?? null;
+  const authorLookup = opts?.authorLookup ?? false;
   const revalidateOnMount = opts?.revalidateOnMount ?? true;
   const [profile, setProfile] = useState<UserProfile | null>(() => (id ? readCachedProfile(id) : null));
   const [loading, setLoading] = useState<boolean>(!profile && !!id);
@@ -22,18 +40,20 @@ export function useProfile(profileId: string | undefined | null, opts?: Options)
     setLoading(true);
     setError(null);
     try {
-      const raw = await profileAPI.getById(id);
-      const norm = normalizeProfile(raw);
+      const norm = authorLookup
+        ? await lookupAuthor(id)
+        : normalizeProfile(await profileAPI.getById(id));
       if (norm) {
         writeCachedProfile(id, norm);
-        if (mounted.current) setProfile(norm);
       }
-    } catch (e: any) {
-      if (mounted.current) setError(e?.error || e?.message || "Failed to load profile");
+      if (mounted.current && (norm || authorLookup)) setProfile(norm);
+    } catch (e: unknown) {
+      const failure = e as { error?: string; message?: string };
+      if (mounted.current) setError(failure?.error || failure?.message || "Failed to load profile");
     } finally {
       if (mounted.current) setLoading(false);
     }
-  }, [id]);
+  }, [id, authorLookup]);
 
   useEffect(() => {
     mounted.current = true;

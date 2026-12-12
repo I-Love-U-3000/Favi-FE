@@ -42,7 +42,7 @@ function toCamelCase(obj: unknown): unknown {
   }, {} as Record<string, unknown>);
 }
 
-async function handleResponse<T>(res: Response, method: string, url: string): Promise<ApiResponse<T>> {
+async function handleResponse<T>(res: Response, method: string, url: string, profileLookup = false): Promise<ApiResponse<T>> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const apiError = data as Record<string, unknown>;
@@ -54,7 +54,8 @@ async function handleResponse<T>(res: Response, method: string, url: string): Pr
       details: apiError.details as string | undefined,
     };
     
-    console.error(`[API Error] ${method} ${url} failed with status ${res.status}:`, {
+    const unavailableProfile = profileLookup && (res.status === 404 || res.status === 403);
+    if (!unavailableProfile) console.error(`[API Error] ${method} ${url} failed with status ${res.status}:`, {
       code: thrownError.code,
       message: thrownError.message,
       details: thrownError.details,
@@ -69,7 +70,8 @@ async function handleResponse<T>(res: Response, method: string, url: string): Pr
 
 async function tryRefreshAndRetry<T>(
   url: string,
-  init: RequestInit
+  init: RequestInit,
+  profileLookup = false
 ): Promise<ApiResponse<T>> {
   const refreshToken =
     typeof window !== "undefined" ? localStorage.getItem("refresh_token") : null;
@@ -101,7 +103,7 @@ async function tryRefreshAndRetry<T>(
   };
 
   const retryRes = await fetch(url, retryInit);
-  return handleResponse<T>(retryRes, init.method || "GET", url);
+  return handleResponse<T>(retryRes, init.method || "GET", url, profileLookup);
 }
 
 const baseUrl = process.env.NEXT_PUBLIC_API_URL;
@@ -117,7 +119,8 @@ async function request<T>(
   body?: RequestBody,
   auth = true,
   customBaseUrl?: string,
-  customHeaders?: HeadersInit
+  customHeaders?: HeadersInit,
+  profileLookup = false
 ): Promise<ApiResponse<T>> {
   const base = customBaseUrl || baseUrl;
   if (!base && !path.startsWith("http")) throw new Error("Missing API URL");
@@ -160,7 +163,7 @@ async function request<T>(
 
   if (res.status === 401 && auth) {
     try {
-      return await tryRefreshAndRetry<T>(url, init);
+      return await tryRefreshAndRetry<T>(url, init, profileLookup);
     } catch (err: unknown) {
       console.warn("Token refresh failed", err);
       if (typeof window !== "undefined") {
@@ -171,11 +174,11 @@ async function request<T>(
     }
   }
 
-  return handleResponse<T>(res, method, url);
+  return handleResponse<T>(res, method, url, profileLookup);
 }
 
 export const fetchWrapper = {
-  get:  <T>(path: string, auth = true, customBaseUrl?: string) => request<T>("GET", path, undefined, auth, customBaseUrl),
+  get:  <T>(path: string, auth = true, customBaseUrl?: string, profileLookup = false) => request<T>("GET", path, undefined, auth, customBaseUrl, undefined, profileLookup),
   post: <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("POST", path, body, auth, customBaseUrl, headers),
   put:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("PUT", path, body, auth, customBaseUrl, headers),
   patch:<T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("PATCH", path, body, auth, customBaseUrl, headers),

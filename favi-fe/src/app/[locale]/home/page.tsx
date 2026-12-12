@@ -201,7 +201,7 @@ function PostListItem({ post }: { post: PostResponse }) {
     router.push(`/search?q=${encodeURIComponent(tagName)}&mode=tag`);
   };
 
-  const author = useProfile(post.authorProfileId);
+  const author = useProfile(post.authorProfileId, { authorLookup: true });
   const avatar = author.profile?.avatarUrl || "/avatar-default.svg";
   const display =
     author.profile?.displayName ||

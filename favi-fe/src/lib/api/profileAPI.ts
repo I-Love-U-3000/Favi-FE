@@ -64,7 +64,7 @@ async function uploadProfileAsset(path: string, file: File): Promise<PostMediaRe
 }
 
 export const profileAPI = {
-  getById: (id: string) => fetchWrapper.get<ProfileResponse>(`/profiles/${id}`, true),
+  getById: (id: string, authorLookup = false) => fetchWrapper.get<ProfileResponse>(`/profiles/${id}`, true, undefined, authorLookup),
   getRecommendations: (skip?: number, take?: number) => {
     const q: string[] = [];
     if (typeof skip === "number") q.push(`skip=${skip}`);
