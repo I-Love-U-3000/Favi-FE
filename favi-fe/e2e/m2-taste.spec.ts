@@ -1,0 +1,65 @@
+import { test, expect } from '@playwright/test';
+import { registerAndLogin, expectLoadedImages, expectFeedReasons } from './helpers';
+import en from '../messages/en.json';
+import vi from '../messages/vi.json';
+
+for (const locale of ['vi', 'en'] as const) {
+  test.describe(`M2 taste (${locale})`, () => {
+    test('onboard, explain feed, lock, add keyword and delete cluster', async ({ page }) => {
+      const messages = locale === 'vi' ? vi : en;
+      const t = messages.Taste;
+      const gridResponse = page.waitForResponse(response =>
+        response.request().method() === 'GET' && response.url().includes('/api/taste/onboarding-grid')
+      );
+      await registerAndLogin(page, locale);
+      const grid: { groupIndex: number }[] = await (await gridResponse).json();
+      const choices = page.getByRole('button', { name: new RegExp(
+        `^${messages.TasteOnboarding.imageLabel.replace('{number}', '\\d+')}$`
+      ) });
+      await expect(choices).toHaveCount(24);
+      await expectLoadedImages(page, 'main button img');
+      // Two grid groups leave room for a keyword cluster (maximum five).
+      const groups = [...new Set(grid.map(image => image.groupIndex))].slice(0, 2);
+      const indices = grid.flatMap((image, index) => groups.includes(image.groupIndex) ? [index] : []);
+      expect(indices).toHaveLength(6);
+      for (const index of indices) await choices.nth(index).click();
+      await expect(page.locator('button[aria-pressed="true"]')).toHaveCount(6);
+      await page.getByRole('button', { name: messages.TasteOnboarding.continue, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/home`));
+      await expectFeedReasons(page);
+      const tasteLink = page.getByTestId('feed-reason').getByRole('link').first();
+      await expect(tasteLink).toBeVisible();
+      await tasteLink.click();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/taste`));
+      const clusters = page.getByRole('main').getByRole('region');
+      await expect(clusters.first()).toBeVisible();
+      const first = clusters.first();
+      const clusterId = await first.getAttribute('id');
+      expect(clusterId).toMatch(/^cluster-/);
+      const heading = first.getByRole('heading', { level: 2 });
+      await expect(heading).not.toHaveText('');
+      await expect(heading).not.toHaveText(t.unnamed);
+      await first.getByRole('button', { name: t.lock, exact: true }).click();
+      await expect(first.getByRole('button', { name: t.unlock, exact: true })).toBeEnabled();
+      await page.reload();
+      const locked = page.locator(`[id="${clusterId}"]`);
+      await expect(locked.getByRole('button', { name: t.unlock, exact: true })).toHaveAttribute('aria-pressed', 'true');
+      const keyword = locale === 'en' ? 'cat' : 'mèo';
+      await page.getByRole('textbox', { name: t.keyword, exact: true }).fill(keyword);
+      await page.getByRole('button', { name: t.addKeyword, exact: true }).click();
+      await expect(page.getByRole('region', { name: keyword, exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: t.refresh, exact: true })).toBeEnabled();
+      const deleted = clusters.first();
+      const deletedName = (await deleted.getByRole('heading', { level: 2 }).innerText()).trim();
+      const deletedId = await deleted.getAttribute('id');
+      await deleted.getByRole('button', { name: t.delete, exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: t.delete, exact: true }).click();
+      await expect(page.locator(`[id="${deletedId}"]`)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: t.refresh, exact: true })).toBeEnabled();
+      await page.goto(`/${locale}/home`);
+      await expectFeedReasons(page);
+      await expect(page.getByTestId('feed-reason').filter({ hasText: deletedName })).toHaveCount(0);
+      await expect(page.getByTestId('feed-reason').locator(`a[href$="#${deletedId}"]`)).toHaveCount(0);
+    });
+  });
+}

@@ -14,7 +14,7 @@ export default function FeedReasonChip({ reason }: { reason?: FeedReasonDto | nu
   const className = "inline-block max-w-full rounded-full glass-chip px-3 py-1 text-xs break-words";
 
   return (
-    <div className="min-w-0" onClick={(e) => e.stopPropagation()}>
+    <div data-testid="feed-reason" className="min-w-0" onClick={(e) => e.stopPropagation()}>
       {reason.code === "taste" && reason.clusterId ? (
         <Link href={`/taste#cluster-${encodeURIComponent(reason.clusterId)}`} className={`${className} hover:underline focus-visible:outline focus-visible:outline-2`}>
           {label}
