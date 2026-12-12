@@ -1,5 +1,18 @@
 {
-  "Profile": {
+    "TasteOnboarding": {
+        "title": "Chọn ảnh bạn thích",
+        "description": "Chọn 6–10 ảnh để cá nhân hóa bảng tin của bạn.",
+        "count": "Đã chọn {count}/10 · tối thiểu 6",
+        "loading": "Đang tải ảnh…",
+        "loadError": "Không thể tải ảnh. Vui lòng thử lại.",
+        "submitError": "Không thể lưu lựa chọn. Vui lòng thử lại.",
+        "retry": "Thử lại",
+        "gridLabel": "Ảnh để lựa chọn",
+        "imageLabel": "Ảnh {number}",
+        "continue": "Tiếp tục",
+        "skip": "Bỏ qua"
+    },
+    "Profile": {
     "Joined": "tham gia vào",
     "Website": "trang web",
     "UpdateProfileSuccessTitle": "Cập nhật hồ sơ",

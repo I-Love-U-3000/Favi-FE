@@ -1,6 +1,7 @@
 "use client";
 
 import authAPI from "@/lib/api/authAPI";
+import { tasteAPI } from "@/lib/api/tasteAPI";
 import { profileAPI } from "@/lib/api/profileAPI";
 import { LoginRequest } from "@/types";
 import { useState, useRef, useCallback, FormEvent } from "react";
@@ -68,9 +69,8 @@ export default function LoginPage() {
         }
 
         console.log('===== LOGIN START =====');
-        const result = await authAPI.loginWithIdentifier(id, pwd);
+        await authAPI.loginWithIdentifier(id, pwd);
         console.log('===== LOGIN COMPLETE =====');
-        console.log('Login result:', result);
 
         setGuestMode(false);
         showToast("success", "Đăng nhập thành công");
@@ -103,7 +103,12 @@ export default function LoginPage() {
           }
         }
 
-        router.replace("/home");
+        try {
+          const { completed } = await tasteAPI.getOnboardingStatus();
+          router.replace(completed ? "/home" : "/onboarding/taste");
+        } catch {
+          router.replace("/onboarding/taste");
+        }
       } catch (err: any) {
         // fetchWrapper nên trả lỗi có message; nếu không, fallback
         const msg = err?.message ?? "Unknown error";

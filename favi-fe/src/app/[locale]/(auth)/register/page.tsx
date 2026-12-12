@@ -1,6 +1,8 @@
 "use client";
 
 import authAPI from "@/lib/api/authAPI";
+import { tasteAPI } from "@/lib/api/tasteAPI";
+import { useAuth } from "@/components/AuthProvider";
 import { useState, useRef, useCallback, FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "@/i18n/routing";
@@ -33,6 +35,7 @@ const validateLocalUsername = (
 export default function RegisterPage() {
   const t = useTranslations("RegisterPage");
   const router = useRouter();
+  const { refresh, setGuestMode } = useAuth();
   const toastRef = useRef<Toast | null>(null);
 
   const [values, setValues] = useState<RegisterForm>({
@@ -91,10 +94,21 @@ export default function RegisterPage() {
           password: values.password,
         };
 
-        await authAPI.register(payload);
+        const result = await authAPI.register(payload);
 
         showToast("success", t("RegistrationSuccess"), t("RegistrationSuccessDetail"));
-        router.push("/login");
+        if (result.accessToken) {
+          setGuestMode(false);
+          refresh();
+          try {
+            const { completed } = await tasteAPI.getOnboardingStatus();
+            router.replace(completed ? "/home" : "/onboarding/taste");
+          } catch {
+            router.replace("/onboarding/taste");
+          }
+        } else {
+          router.push("/login");
+        }
       } catch (err: any) {
         const code = err?.response?.data?.code ?? err?.code ?? err?.status;
         const msg = err?.response?.data?.message ?? err?.error ?? err?.message ?? t("UnknownError");
@@ -112,7 +126,7 @@ export default function RegisterPage() {
         setLoading(false);
       }
     },
-    [loading, values.username, values.email, values.password, showToast, router, t]
+    [loading, values.username, values.email, values.password, showToast, router, t, refresh, setGuestMode]
   );
 
   return (

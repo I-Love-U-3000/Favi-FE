@@ -1,4 +1,17 @@
 {
+    "TasteOnboarding": {
+        "title": "Choose photos you like",
+        "description": "Select 6–10 photos to personalize your feed.",
+        "count": "{count}/10 selected · minimum 6",
+        "loading": "Loading photos…",
+        "loadError": "Unable to load photos. Please try again.",
+        "submitError": "Unable to save your choices. Please try again.",
+        "retry": "Try again",
+        "gridLabel": "Photos to choose from",
+        "imageLabel": "Photo {number}",
+        "continue": "Continue",
+        "skip": "Skip"
+    },
     "Profile": {
         "Joined": "joined",
         "Website": "website",
