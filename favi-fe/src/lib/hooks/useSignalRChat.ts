@@ -52,13 +52,16 @@ export function useSignalRChat() {
       return;
     }
 
+    const hubUrl = process.env.NEXT_PUBLIC_HUB_URL?.trim().replace(/\/+$/, "");
+    if (!hubUrl) return;
+
     // Mark this user as initialized
     initializedRef.current = user.id;
 
     // Custom logger to filter out cleanup errors
     // Build connection
     const connection = new HubConnectionBuilder()
-      .withUrl(`${process.env.NEXT_PUBLIC_HUB_URL}/chatHub`, {
+      .withUrl(`${hubUrl}/chatHub`, {
         skipNegotiation: false,
         withCredentials: false,
         accessTokenFactory: () => token || "",

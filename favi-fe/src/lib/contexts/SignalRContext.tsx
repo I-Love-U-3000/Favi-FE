@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, ReactNode } fro
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import { useAuth } from "@/components/AuthProvider";
 import { NotificationDto, PagedResult } from "@/types";
-import notificationAPI from "@/lib/api/notificationAPI";
+import notificationAPI, { normalizeNotification } from "@/lib/api/notificationAPI";
 import { toast } from "@/hooks/use-toast";
 
 interface SignalRContextValue {
@@ -24,6 +24,7 @@ export function SignalRProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [isConnected, setIsConnected] = useState(false);
+  const notificationIds = useRef(new Set<string>());
 
   const connectionRef = useRef<ReturnType<typeof HubConnectionBuilder> | null>(null);
   const isInitializedRef = useRef<string | null>(null); // Track userId to prevent duplicate connections
@@ -36,10 +37,11 @@ export function SignalRProvider({ children }: { children: ReactNode }) {
     }
     try {
       const data = await notificationAPI.getNotifications(page, pageSize);
+      data.items.forEach(item => notificationIds.current.add(item.id));
       if (page === 1) {
         setNotifications(data.items);
       } else {
-        setNotifications(prev => [...prev, ...data.items]);
+        setNotifications(prev => [...prev, ...data.items.filter(item => !prev.some(n => n.id === item.id))]);
       }
       return data;
     } catch (error) {
@@ -122,6 +124,7 @@ export function SignalRProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user || !user.id) {
       setNotifications([]);
+      notificationIds.current.clear();
       setUnreadCount(0);
       setIsConnected(false);
       isInitializedRef.current = null;
@@ -142,9 +145,12 @@ export function SignalRProvider({ children }: { children: ReactNode }) {
     // Mark this user as initialized
     isInitializedRef.current = user.id;
 
+    const hubUrl = process.env.NEXT_PUBLIC_HUB_URL?.trim().replace(/\/+$/, "");
+    if (!hubUrl) return;
+
     // Build connection
     const connection = new HubConnectionBuilder()
-      .withUrl(`${process.env.NEXT_PUBLIC_HUB_URL}/notificationHub`, {
+      .withUrl(`${hubUrl}/notificationHub`, {
         accessTokenFactory: () => token || "",
       })
       .withAutomaticReconnect([0, 2000, 10000, 30000])
@@ -162,10 +168,12 @@ export function SignalRProvider({ children }: { children: ReactNode }) {
       .build();
 
     // Set up event handlers
-    connection.on("ReceiveNotification", (notification: NotificationDto) => {
-      console.log("New notification received:", notification);
+    connection.on("ReceiveNotification", (payload: unknown) => {
+      const notification = normalizeNotification(payload);
+      if (!notification || notificationIds.current.has(notification.id)) return;
+      notificationIds.current.add(notification.id);
       setNotifications(prev => [notification, ...prev]);
-      setUnreadCount(prev => prev + 1);
+      if (!notification.isRead) setUnreadCount(prev => prev + 1);
 
       // Show toast notification
       toast({

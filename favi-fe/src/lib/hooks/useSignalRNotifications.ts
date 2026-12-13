@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { NotificationDto } from "@/types";
-import notificationAPI from "@/lib/api/notificationAPI";
+import notificationAPI, { normalizeNotification } from "@/lib/api/notificationAPI";
 import { useAuth } from "@/components/AuthProvider";
 import * as signalR from "@microsoft/signalr";
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
@@ -11,15 +11,17 @@ export function useSignalRNotifications() {
   const [unreadCount, setUnreadCount] = useState(0);
   const connectionRef = useRef<signalR.HubConnection | null>(null);
   const [isConnected, setIsConnected] = useState(false);
+  const notificationIds = useRef(new Set<string>());
 
   // Fetch notifications from API
   const fetchNotifications = useCallback(async (page = 1, pageSize = 20) => {
     try {
       const data = await notificationAPI.getNotifications(page, pageSize);
+      data.items.forEach(item => notificationIds.current.add(item.id));
       if (page === 1) {
         setNotifications(data.items);
       } else {
-        setNotifications(prev => [...prev, ...data.items]);
+        setNotifications(prev => [...prev, ...data.items.filter(item => !prev.some(n => n.id === item.id))]);
       }
       return data;
     } catch (error) {
@@ -72,6 +74,7 @@ export function useSignalRNotifications() {
   useEffect(() => {
     if (!user || !user.id) {
       setNotifications([]);
+      notificationIds.current.clear();
       setUnreadCount(0);
       setIsConnected(false);
       return;
@@ -83,9 +86,12 @@ export function useSignalRNotifications() {
       return;
     }
 
+    const hubUrl = process.env.NEXT_PUBLIC_HUB_URL?.trim().replace(/\/+$/, "");
+    if (!hubUrl) return;
+
     // Build connection
     const connection = new HubConnectionBuilder()
-      .withUrl(`${process.env.NEXT_PUBLIC_HUB_URL}/notificationHub`, {
+      .withUrl(`${hubUrl}/notificationHub`, {
         accessTokenFactory: () => token || "",
       })
       .withAutomaticReconnect([0, 2000, 10000, 30000])
@@ -93,10 +99,12 @@ export function useSignalRNotifications() {
       .build();
 
     // Set up event handlers
-    connection.on("ReceiveNotification", (notification: NotificationDto) => {
-      console.log("New notification received:", notification);
+    connection.on("ReceiveNotification", (payload: unknown) => {
+      const notification = normalizeNotification(payload);
+      if (!notification || notificationIds.current.has(notification.id)) return;
+      notificationIds.current.add(notification.id);
       setNotifications(prev => [notification, ...prev]);
-      setUnreadCount(prev => prev + 1);
+      if (!notification.isRead) setUnreadCount(prev => prev + 1);
 
       // Optionally show browser notification
       if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {

@@ -349,6 +349,9 @@ export default function ChatPage() {
       return;
     }
 
+    const hubUrl = process.env.NEXT_PUBLIC_HUB_URL?.trim().replace(/\/+$/, "");
+    if (!hubUrl) return;
+
     // Mark this user as initialized
     chatHubInitializedRef.current = currentUserId;
 
@@ -357,7 +360,7 @@ export default function ChatPage() {
 
     // Build connection
     const connection = new signalR.HubConnectionBuilder()
-      .withUrl(`${process.env.NEXT_PUBLIC_HUB_URL}/chatHub`, {
+      .withUrl(`${hubUrl}/chatHub`, {
         skipNegotiation: false,
         withCredentials: false,
         accessTokenFactory: () => token || "",

@@ -6,7 +6,6 @@ import { Dialog } from "primereact/dialog";
 import { Button } from "primereact/button";
 import { useSignalRContext } from "@/lib/contexts/SignalRContext";
 import { NotificationDto, NotificationType } from "@/types";
-import { notificationTypeToString } from "@/types";
 
 interface NotificationDialogProps {
   visible: boolean;
@@ -15,7 +14,8 @@ interface NotificationDialogProps {
 
 export default function NotificationDialog({ visible, onHide }: NotificationDialogProps) {
   const router = useRouter();
-  const { notifications, unreadCount, isConnected, fetchNotifications, markAsRead, markAllAsRead, deleteNotification } = useSignalRContext();
+  const { notifications: notificationState, unreadCount, isConnected, fetchNotifications, markAsRead, markAllAsRead, deleteNotification } = useSignalRContext();
+  const notifications = Array.isArray(notificationState) ? notificationState : [];
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
 
@@ -23,12 +23,15 @@ export default function NotificationDialog({ visible, onHide }: NotificationDial
     if (visible && page === 1) {
       loadMoreNotifications();
     }
+  // Fetch on opening only; context functions change with notification state.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const loadMoreNotifications = async () => {
-    const result = await fetchNotifications(page, 20);
+  const loadMoreNotifications = async (nextPage = page) => {
+    const result = await fetchNotifications(nextPage, 20);
     if (result) {
-      setHasMore(result.items.length + notifications.length < result.totalCount);
+      const items = Array.isArray(result.items) ? result.items : [];
+      setHasMore((nextPage === 1 ? items.length : notifications.length + items.length) < result.totalCount);
     }
   };
 
@@ -94,22 +97,6 @@ export default function NotificationDialog({ visible, onHide }: NotificationDial
     if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
     if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`;
     return date.toLocaleDateString();
-  };
-
-  const getFilterLabel = (type: number | NotificationType) => {
-    switch (Number(type)) {
-      case 0:
-      case NotificationType.Like:
-        return "Likes";
-      case 1:
-      case NotificationType.Comment:
-        return "Comments";
-      case 2:
-      case NotificationType.Follow:
-        return "Follows";
-      default:
-        return "All";
-    }
   };
 
   return (
@@ -227,7 +214,7 @@ export default function NotificationDialog({ visible, onHide }: NotificationDial
             <button
               onClick={() => {
                 setPage((p) => p + 1);
-                loadMoreNotifications();
+                loadMoreNotifications(page + 1);
               }}
               className="w-full p-3 text-center text-sm notif-item transition-colors"
               style={{ color: 'var(--primary)' }}
