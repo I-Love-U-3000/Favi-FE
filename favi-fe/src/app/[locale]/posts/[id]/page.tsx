@@ -7,7 +7,7 @@ import useProfile from "@/lib/hooks/useProfile";
 import type { CommentResponse, CommentTreeResponse, PostResponse, ReactionType, ReactionSummaryDto, ReportTarget } from "@/types";
 import ProfileHoverCard from "@/components/ProfileHoverCard";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readPostReaction, writePostReaction } from "@/lib/postCache";
+import { writePostReaction } from "@/lib/postCache";
 import { useAuth } from "@/components/AuthProvider";
 import { useOverlay } from "@/components/RootProvider";
 import { Button } from "primereact/button";
@@ -117,24 +117,21 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
     if (idx >= medias.length) setIdx(0);
   }, [medias.length]);
 
-  // reactions (kept as-is; call your API)
-  const cached = readPostReaction(post.id);
-  const [byType, setByType] = useState<Record<ReactionType, number>>(
-    cached?.byType ?? {
-      Like: post.reactions?.byType?.Like ?? 0,
-      Love: post.reactions?.byType?.Love ?? 0,
-      Haha: post.reactions?.byType?.Haha ?? 0,
-      Wow: post.reactions?.byType?.Wow ?? 0,
-      Sad: post.reactions?.byType?.Sad ?? 0,
-      Angry: post.reactions?.byType?.Angry ?? 0,
-    }
-  );
+  // reactions: always initialize from fresh server data (post.reactions)
+  const [byType, setByType] = useState<Record<ReactionType, number>>({
+    Like: post.reactions?.byType?.Like ?? 0,
+    Love: post.reactions?.byType?.Love ?? 0,
+    Haha: post.reactions?.byType?.Haha ?? 0,
+    Wow: post.reactions?.byType?.Wow ?? 0,
+    Sad: post.reactions?.byType?.Sad ?? 0,
+    Angry: post.reactions?.byType?.Angry ?? 0,
+  });
   const [userReaction, setUserReaction] = useState<ReactionType | null>(
-    (cached?.currentUserReaction ?? post.reactions?.currentUserReaction ?? null) as any
+    (post.reactions?.currentUserReaction ?? null) as ReactionType | null
   );
   // Use post.reactions.total as authoritative source, fall back to summing byType
   const [totalReacts, setTotalReacts] = useState<number>(
-    cached?.total ?? post.reactions?.total ?? Object.values(byType).reduce((a, b) => a + b, 0)
+    post.reactions?.total ?? Object.values(byType).reduce((a, b) => a + b, 0)
   );
   const initialCommentCount =
     post.commentsCount ??
@@ -149,9 +146,19 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
   const tReport = useTranslations("ReportButton");
   // reaction picker like feed
   const [pickerOpen, setPickerOpen] = useState(false);
-  let pickerTimer: number | null = null as any;
-  const openPicker = () => { if (pickerTimer) { window.clearTimeout(pickerTimer); pickerTimer = null as any; } setPickerOpen(true); };
-  const closePickerWithDelay = (ms = 140) => { if (pickerTimer) window.clearTimeout(pickerTimer); pickerTimer = window.setTimeout(() => setPickerOpen(false), ms) as unknown as number; };
+  const pickerTimerRef = useRef<number | null>(null);
+  const reactingRef = useRef(false);
+  const openPicker = () => {
+    if (pickerTimerRef.current) {
+      window.clearTimeout(pickerTimerRef.current);
+      pickerTimerRef.current = null;
+    }
+    setPickerOpen(true);
+  };
+  const closePickerWithDelay = (ms = 140) => {
+    if (pickerTimerRef.current) window.clearTimeout(pickerTimerRef.current);
+    pickerTimerRef.current = window.setTimeout(() => setPickerOpen(false), ms);
+  };
 
   // image viewer overlay
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -164,38 +171,34 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
   }, [viewerOpen]);
 
   const toggleReact = async (type: ReactionType) => {
-    if (!requireAuth()) return;
+    if (!requireAuth() || reactingRef.current) return;
+    reactingRef.current = true;
     const prev = userReaction;
+    const prevByType = { ...byType };
+    const prevTotal = totalReacts;
     const nextType = prev === type ? null : type;
-    try {
-      setByType((prevCounts) => {
-        const next = { ...prevCounts };
-        if (prev && next[prev] > 0) next[prev] -= 1;
-        if (nextType) next[nextType] = (next[nextType] || 0) + 1;
-        return next;
-      });
-      setUserReaction(nextType);
-      // Update total reacts count
-      setTotalReacts((prevTotal) => {
-        let next = prevTotal;
-        if (prev) next = Math.max(0, next - 1);
-        if (nextType) next = next + 1;
-        return next;
-      });
-      await postAPI.toggleReaction(post.id, type);
-      // persist to cache for feed sync
-      const snapshot = { ...byType } as Record<ReactionType, number>;
-      if (prev && snapshot[prev] > 0) snapshot[prev] -= 1;
-      if (nextType) snapshot[nextType] = (snapshot[nextType] || 0) + 1;
-      const nextTotal = totalReacts + (prev === type ? 0 : (prev ? 0 : 1)) + (nextType ? 0 : -1);
-      // If we are switching from one type to another (e.g. Like to Love), total stays same.
-      // If we are adding a reaction where none existed, total + 1.
-      // If we are removing a reaction, total - 1.
-      // Simple logic:
-      const finalTotal = totalReacts + (prev ? -1 : 0) + (nextType ? 1 : 0);
 
-      writePostReaction(post.id, { byType: snapshot, currentUserReaction: nextType, total: finalTotal });
-    } catch { }
+    const nextByType = { ...byType };
+    if (prev && nextByType[prev] > 0) nextByType[prev] -= 1;
+    if (nextType) nextByType[nextType] = (nextByType[nextType] || 0) + 1;
+    const nextTotal = Math.max(0, prevTotal + (prev ? -1 : 0) + (nextType ? 1 : 0));
+
+    setByType(nextByType);
+    setUserReaction(nextType);
+    setTotalReacts(nextTotal);
+
+    try {
+      await postAPI.toggleReaction(post.id, type);
+      writePostReaction(post.id, { byType: nextByType, currentUserReaction: nextType, total: nextTotal });
+    } catch (err) {
+      setByType(prevByType);
+      setUserReaction(prev);
+      setTotalReacts(prevTotal);
+      console.error("Failed to toggle reaction:", err);
+    } finally {
+      reactingRef.current = false;
+      setPickerOpen(false);
+    }
   };
 
   return (
