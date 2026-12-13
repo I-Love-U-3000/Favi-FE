@@ -13,6 +13,24 @@
         "skip": "Bỏ qua"
     },
     "Taste": {
+        "confirm": "Xác nhận",
+        "destination": "Chọn gu đích",
+        "imageChoice": "Chọn ảnh {number}",
+        "locked": "Cụm đang khoá",
+        "matchError": "Không tìm được cụm gần nhất. Hãy bỏ chọn rồi chọn lại ảnh để thử lại.",
+        "matching": "Đang tìm cụm gần nhất...",
+        "nearest": "Gần nhất",
+        "newFromImage": "Tạo gu mới từ ảnh này",
+        "newTaste": "Tạo gu mới",
+        "noResults": "Không tìm thấy ảnh. Hãy thử từ khoá khác hoặc thêm nhanh từ chữ.",
+        "quickText": "Thêm nhanh từ chữ",
+        "searchError": "Không tìm được ảnh. Hãy thử lại hoặc thêm nhanh từ chữ.",
+        "searchGrid": "Ảnh tìm được",
+        "searchImages": "Tìm ảnh",
+        "selectionCount": "Đã chọn {count}/10 ảnh",
+        "selectionHint": "Chọn 1–10 ảnh. Nên chọn 3–6 ảnh.",
+        "updated": "Đã cập nhật gu. Bảng tin sẽ thay đổi ở lần tải tới.",
+        "viewFeed": "Xem bảng tin",
         "title": "Gu của tôi",
         "description": "Đây là các cụm gu đang định hình bảng tin của bạn. Hãy khoá cụm để giữ nguyên, đổi tên hoặc xoá cụm.",
         "loading": "Đang tải gu của bạn...",
@@ -84,6 +102,7 @@
   },
   "HomePage": {
     "FeedReason": {
+        "exploreHint": "Một phần bảng tin dành cho khám phá, giúp bài viết tìm được người xem phù hợp.", "newHint": "Bài vừa được đăng được dành một suất xuất hiện trong bảng tin.",
       "taste": "Giống gu ''{label}''",
       "tasteFallback": "Giống gu của bạn",
       "social": "Từ người bạn theo dõi",

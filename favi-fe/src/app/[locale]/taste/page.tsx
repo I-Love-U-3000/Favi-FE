@@ -9,6 +9,8 @@ import { useAuth } from "@/components/AuthProvider";
 import { Link, useRouter } from "@/i18n/routing";
 import { tasteAPI, type TasteProfile, type TasteCluster } from "@/lib/api/tasteAPI";
 import { tasteErrorKey } from "@/lib/tasteError";
+import { searchAPI } from "@/lib/api/searchAPI";
+import type { SearchPostDto } from "@/types";
 
 export default function TastePage() {
   const t = useTranslations("Taste");
@@ -20,11 +22,78 @@ export default function TastePage() {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [keyword, setKeyword] = useState("");
+  const [images, setImages] = useState<SearchPostDto[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const [tasteName, setTasteName] = useState("");
+  const [target, setTarget] = useState("");
+  const [nearest, setNearest] = useState<string | null>(null);
+  const [matching, setMatching] = useState(false);
+  const [matchError, setMatchError] = useState(false);
+  const [updated, setUpdated] = useState(false);
+  const searchBusy = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [label, setLabel] = useState("");
   const [deleting, setDeleting] = useState<TasteCluster | null>(null);
   const [highlight, setHighlight] = useState("");
   const busy = useRef(false);
+
+  useEffect(() => {
+    if (!selected.length) { setMatching(false); setMatchError(false); setTarget(""); setNearest(null); return; }
+    let active = true;
+    setMatching(true);
+    setMatchError(false);
+    tasteAPI.match(selected).then(result => {
+      if (!active) return;
+      setNearest(result.clusterId);
+      setTarget(result.clusterId && result.similarity >= result.threshold ? result.clusterId : "");
+    }).catch(() => { if (active) setMatchError(true); })
+      .finally(() => { if (active) setMatching(false); });
+    return () => { active = false; };
+  }, [selected]);
+
+  const search = async () => {
+    if (searchBusy.current || !keyword.trim()) return;
+    searchBusy.current = true;
+    setSearching(true);
+    setImages([]);
+    setSelected([]);
+    setSearchMessage(null);
+    setTasteName(keyword.trim().slice(0, 40));
+    try {
+      const result = await searchAPI.semanticSearch({ query: keyword.trim(), pageSize: 24, k: 96 });
+      setImages(result.posts);
+      if (!result.posts.length) setSearchMessage("noResults");
+    } catch { setSearchMessage("searchError"); }
+    finally { searchBusy.current = false; setSearching(false); }
+  };
+
+  const resetSearch = () => { setKeyword(""); setImages([]); setSelected([]); setSearchMessage(null); setTasteName(""); setTarget(""); };
+
+  const addSelected = async () => {
+    if (!profile || !selected.length || selected.length > 10 || matching || matchError || (!target && (profile.clusters.length >= 5 || !tasteName.trim()))) return;
+    await mutate(async () => {
+      let result = await (target ? tasteAPI.addImages(target, selected) : tasteAPI.fromImages(selected));
+      const cluster = target ? result.clusters.find(c => c.id === target) : result.clusters.find(c => !profile.clusters.some(old => old.id === c.id));
+      if (cluster) {
+        // Keep the created cluster visible even if the subsequent rename needs a retry.
+        setProfile(result);
+        setUpdated(true);
+        window.location.hash = `cluster-${cluster.id}`;
+        if (!target && cluster.label !== tasteName.trim()) {
+          try { result = await tasteAPI.patchCluster(cluster.id, { label: tasteName.trim() }); }
+          catch (error) {
+            setEditing(cluster.id);
+            setLabel(tasteName.trim());
+            resetSearch();
+            throw error;
+          }
+        }
+      }
+      return result;
+    }, resetSearch);
+  };
 
   useEffect(() => {
     if (isLoading) return;
@@ -65,6 +134,7 @@ export default function TastePage() {
     try {
       const updated = await action();
       setProfile(updated);
+      setUpdated(true);
       done?.();
       // Mutation DTOs may omit representative images; refresh them in one request.
       setProfile(await tasteAPI.getProfile());
@@ -78,6 +148,7 @@ export default function TastePage() {
       <p>{t("description")}</p>
       {(loading || isLoading) && <p role="status">{t("loading")}</p>}
       {error && <p role="alert">{t(error)}</p>}
+      {updated && <p role="status">{t("updated")} <Link className="underline" href="/home">{t("viewFeed")}</Link></p>}
       <Button label={t("refresh")} text disabled={saving || loading} onClick={() => setAttempt(value => value + 1)} />
       {!loading && profile && <>
         {profile.clusters.length === 0 && <p>{t("empty")}</p>}
@@ -122,17 +193,56 @@ export default function TastePage() {
           {profile.clusters.length >= 5 && <p role="status">{t("full")}</p>}
           <form className="flex flex-wrap gap-3" onSubmit={event => {
             event.preventDefault();
-            if (keyword.trim() && profile.clusters.length < 5) void mutate(() => tasteAPI.fromKeyword(keyword.trim()), () => setKeyword(""));
+            void search();
           }}>
-            <InputText aria-label={t("keyword")} placeholder={t("keyword")} value={keyword} disabled={saving} onChange={e => setKeyword(e.target.value)} />
-            <Button type="submit" label={t("addKeyword")} disabled={saving || !keyword.trim() || profile.clusters.length >= 5} loading={saving} />
+            <InputText aria-label={t("keyword")} placeholder={t("keyword")} value={keyword} disabled={saving || searching} onChange={e => { setKeyword(e.target.value); setImages([]); setSelected([]); setSearchMessage(null); }} />
+            <Button type="submit" label={t("searchImages")} disabled={saving || searching || !keyword.trim()} loading={searching} />
           </form>
+          {searchMessage && <div><p role="status">{t(searchMessage)}</p>
+            <Button text label={t("quickText")} disabled={saving || searching || !keyword.trim() || profile.clusters.length >= 5}
+              onClick={() => void mutate(() => tasteAPI.fromKeyword(keyword.trim()), resetSearch)} />
+          </div>}
+          {!!images.length && <div className="space-y-4">
+            <p>{t("selectionHint")}</p>
+            <p role="status">{t("selectionCount", { count: selected.length })}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3" aria-label={t("searchGrid")}>
+              {images.map((image, index) => {
+                const checked = selected.includes(image.id);
+                return <button key={image.id} type="button" aria-pressed={checked} aria-label={t("imageChoice", { number: index + 1 })}
+                  disabled={saving || (!checked && selected.length >= 10)}
+                  onClick={() => { setMatching(true); setSelected(current => checked ? current.filter(id => id !== image.id) : [...current, image.id]); }}
+                  className={`relative aspect-square overflow-hidden rounded-xl border-4 focus-visible:outline-2 disabled:opacity-60 ${checked ? "border-violet-500" : "border-transparent"}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={image.thumbnailUrl} alt="" className="h-full w-full object-cover" />
+                  {checked && <span aria-hidden="true" className="absolute top-1 right-1 rounded-full bg-violet-600 text-white px-2">✓</span>}
+                </button>;
+              })}
+            </div>
+            <InputText aria-label={t("label")} maxLength={40} value={tasteName} disabled={saving} onChange={e => setTasteName(e.target.value)} />
+            {matching && <p role="status">{t("matching")}</p>}
+            {matchError && <p role="alert">{t("matchError")}</p>}
+            <fieldset className="space-y-2" disabled={saving || matching || !selected.length || matchError}>
+              <legend>{t("destination")}</legend>
+              <label className="block"><input type="radio" name="keyword-taste-target" checked={!target} disabled={profile.clusters.length >= 5} onChange={() => setTarget("")} /> {t("newTaste")}</label>
+              {profile.clusters.map(cluster => <label key={cluster.id} className="block" title={cluster.locked ? t("locked") : undefined}>
+                <input type="radio" name="keyword-taste-target" checked={target === cluster.id} disabled={cluster.locked} onChange={() => setTarget(cluster.id)} /> {cluster.label || t("unnamed")} {cluster.locked && <i className="pi pi-lock" aria-hidden="true" />} {nearest === cluster.id && <span>{t("nearest")}</span>}
+              </label>)}
+            </fieldset>
+            <Button label={t("confirm")} loading={saving} disabled={saving || matching || matchError || !selected.length || (!target && (profile.clusters.length >= 5 || !tasteName.trim()))}
+              onClick={() => void addSelected()} />
+          </div>}
           <p>{t("imageHint")}</p>
         </section>
       </>}
       <Dialog visible={!!deleting} header={t("delete")} onHide={() => { if (!saving) setDeleting(null); }} modal
         closable={!saving} style={{ width: "28rem", maxWidth: "95vw" }}>
         <p>{t("confirmDelete", { label: deleting?.label || t("unnamed") })}</p>
+        <div className="grid grid-cols-3 gap-2 mt-3">
+          {(deleting?.images ?? []).slice(0, 3).map(image => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={image.postId} src={image.mediaUrl} alt="" className="aspect-square w-full rounded-lg object-cover" />
+          ))}
+        </div>
         <div className="flex gap-2 mt-4">
           <Button severity="danger" label={t("delete")} disabled={saving} loading={saving}
             onClick={() => { if (deleting) void mutate(() => tasteAPI.deleteCluster(deleting.id), () => setDeleting(null)); }} />

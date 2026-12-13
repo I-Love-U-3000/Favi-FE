@@ -13,6 +13,24 @@
         "skip": "Skip"
     },
     "Taste": {
+        "confirm": "Confirm",
+        "destination": "Choose a destination",
+        "imageChoice": "Select photo {number}",
+        "locked": "This cluster is locked",
+        "matchError": "Unable to find the closest cluster. Deselect and select a photo to try again.",
+        "matching": "Finding the closest cluster...",
+        "nearest": "Closest match",
+        "newFromImage": "Create a new taste from this photo",
+        "newTaste": "Create a new taste",
+        "noResults": "No photos found. Try another keyword or quick add from text.",
+        "quickText": "Quick add from text",
+        "searchError": "Unable to find photos. Try again or quick add from text.",
+        "searchGrid": "Photo search results",
+        "searchImages": "Find photos",
+        "selectionCount": "{count}/10 photos selected",
+        "selectionHint": "Select 1–10 photos. We recommend 3–6 photos.",
+        "updated": "Taste updated. Your feed will change the next time it loads.",
+        "viewFeed": "View feed",
         "title": "My taste",
         "description": "These are the taste clusters that shape your feed. Lock a cluster to keep it unchanged, rename it, or remove it.",
         "loading": "Loading your taste...",
@@ -84,6 +102,7 @@
     },
     "HomePage": {
         "FeedReason": {
+        "exploreHint": "Part of your feed is reserved for discovery to help posts find a suitable audience.", "newHint": "Recently published posts receive a place in your feed.",
             "taste": "Matches your taste ''{label}''",
             "tasteFallback": "Matches your taste",
             "social": "From someone you follow",

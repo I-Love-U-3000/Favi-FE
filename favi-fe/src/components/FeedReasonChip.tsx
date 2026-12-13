@@ -20,7 +20,7 @@ export default function FeedReasonChip({ reason }: { reason?: FeedReasonDto | nu
           {label}
         </Link>
       ) : (
-        <span className={className}>{label}</span>
+        <span className={className} title={reason.code === "explore" || reason.code === "new" ? t(`${reason.code}Hint`) : undefined}>{label}</span>
       )}
     </div>
   );

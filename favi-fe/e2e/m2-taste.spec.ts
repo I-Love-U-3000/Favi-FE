@@ -34,13 +34,36 @@ for (const locale of ['vi', 'en'] as const) {
       await expectFeedReasons(page);
       const tasteLink = page.getByTestId('feed-reason').getByRole('link').first();
       await expect(tasteLink).toBeVisible();
+      await page.getByRole('article').filter({ has: page.getByTestId('feed-reason').getByRole('link') })
+        .first().getByTitle(messages.HomePage.CommentsLabel, { exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/posts/`));
+      const dialogProfile = page.waitForResponse(response =>
+        response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/taste/profile'
+      );
+      const matchResponse = page.waitForResponse(response =>
+        response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/taste/clusters/match'
+      );
+      await page.getByRole('button', { name: t.addImage, exact: true }).click();
+      const beforeAdd = await (await dialogProfile).json();
+      const match = await (await matchResponse).json();
+      expect(match.clusterId).toBeTruthy();
+      expect(match.similarity).toBeGreaterThanOrEqual(match.threshold);
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.locator(`input[type="radio"][value="${match.clusterId}"]`)).toBeChecked();
+      const addResponse = page.waitForResponse(response =>
+        response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/taste/clusters/${match.clusterId}/images`
+      );
+      await dialog.getByRole('button', { name: t.confirm, exact: true }).click();
+      expect((await addResponse).ok()).toBeTruthy();
+      await expect(page.getByRole('status').filter({ hasText: t.added })).toBeVisible();
       const profileResponse = page.waitForResponse(response =>
         response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/taste/profile'
       );
-      await tasteLink.click();
+      await page.getByRole('status').filter({ hasText: t.added }).getByRole('link').click();
       expect((await profileResponse).ok()).toBeTruthy();
       await expect(page).toHaveURL(new RegExp(`/${locale}/taste`));
       const clusters = page.locator('section[id^="cluster-"]');
+      await expect(clusters).toHaveCount(beforeAdd.clusters.length);
       await expect(clusters.first()).toBeVisible();
       const first = clusters.first();
       const clusterId = await first.getAttribute('id');
@@ -61,7 +84,13 @@ for (const locale of ['vi', 'en'] as const) {
       await expect(locked.getByRole('button', { name: t.unlock, exact: true })).toHaveAttribute('aria-pressed', 'true');
       const keyword = locale === 'en' ? 'cat' : 'mèo';
       await page.getByRole('textbox', { name: t.keyword, exact: true }).fill(keyword);
-      await page.getByRole('button', { name: t.addKeyword, exact: true }).click();
+      await page.getByRole('button', { name: t.searchImages, exact: true }).click();
+      const searchGrid = page.getByLabel(t.searchGrid, { exact: true });
+      await expect(searchGrid.getByRole('button').nth(2)).toBeVisible();
+      for (let index = 0; index < 3; index++) await searchGrid.getByRole('button').nth(index).click();
+      await expect(page.getByRole('button', { name: t.confirm, exact: true })).toBeEnabled();
+      await page.getByRole('radio', { name: t.newTaste, exact: true }).check();
+      await page.getByRole('button', { name: t.confirm, exact: true }).click();
       await expect(clusters.filter({ has: page.getByRole('heading', { name: keyword, exact: true }) })).toBeVisible();
       await expect(page.getByRole('button', { name: t.refresh, exact: true })).toBeEnabled();
       const deleted = clusters.first();

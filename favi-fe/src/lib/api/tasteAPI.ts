@@ -17,6 +17,8 @@ export type TasteCluster = {
 export type TasteProfile = { profileId: string; clusters: TasteCluster[]; version: number };
 
 export const tasteAPI = {
+  addImages: (id: string, postIds: string[]) => fetchWrapper.post<TasteProfile>(`/taste/clusters/${encodeURIComponent(id)}/images`, { postIds }),
+  match: (postIds: string[]) => fetchWrapper.post<{ clusterId: string | null; label: string; similarity: number; threshold: number }>("/taste/clusters/match", { postIds }),
   getProfile: () => fetchWrapper.get<TasteProfile>("/taste/profile"),
   patchCluster: (id: string, body: { label?: string; locked?: boolean }) =>
     fetchWrapper.patch<TasteProfile>(`/taste/clusters/${encodeURIComponent(id)}`, body),
