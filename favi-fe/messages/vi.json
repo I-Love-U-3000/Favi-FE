@@ -154,7 +154,7 @@
     "ChooseLanguage": "Chọn ngôn ngữ"
   },
   "FriendsPage": {
-    "Title": "Đề xuất cho bạn",
+    "Title": "Bạn bè",
     "SuggestionsTitle": "Đề xuất cho bạn",
     "Empty": "Trống",
     "Follow": "Theo dõi",
@@ -168,7 +168,16 @@
     "SearchFollowers": "Tìm kiếm người theo dõi...",
     "SearchFollowing": "Tìm kiếm người bạn theo dõi...",
     "EmptyFollowers": "Chưa có ai theo dõi bạn",
-    "LoadMore": "Tải thêm"
+    "LoadMore": "Tải thêm",
+    "Subtitle": "Quản lý và kết nối với mạng lưới bạn bè của bạn",
+    "SuggestionsSubtitle": "Những người bạn có thể quan tâm hoặc có bạn chung",
+    "Searching": "Đang tìm kiếm...",
+    "LoadingSuggestions": "Đang tải đề xuất...",
+    "ReasonFollowedBy": "Được theo dõi bởi {name}",
+    "ReasonFollowedByMutual": "Được theo dõi bởi {name} và {count} bạn chung",
+    "ReasonRecentInteractions": "Dựa trên tương tác gần đây",
+    "ReasonPopularActiveCreator": "Người sáng tạo nổi bật đang hoạt động",
+    "ReasonSuggestedForYou": "Gợi ý dành cho bạn"
   },
   "ChatPage": {
     "PickAChat": "Chọn một đoạn chat để bắt đầu nhắn tin.",

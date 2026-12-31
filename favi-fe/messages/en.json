@@ -168,7 +168,16 @@
     "EmptyFollowers": "No followers yet.",
     "Following": "Following",
     "Unfollow": "Unfollow",
-    "LoadMore": "Load more"
+    "LoadMore": "Load more",
+    "Subtitle": "Manage and connect with your network of friends",
+    "SuggestionsSubtitle": "People you may be interested in or share mutual friends with",
+    "Searching": "Searching...",
+    "LoadingSuggestions": "Loading suggestions...",
+    "ReasonFollowedBy": "Followed by {name}",
+    "ReasonFollowedByMutual": "Followed by {name} +{count} mutual",
+    "ReasonRecentInteractions": "Based on recent interactions",
+    "ReasonPopularActiveCreator": "Popular active creator",
+    "ReasonSuggestedForYou": "Suggested for you"
   },
   "RecycleBinPage": {
     "Title": "Recycle Bin",

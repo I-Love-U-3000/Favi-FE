@@ -18,6 +18,7 @@ export default function FriendsPage() {
 
   // Following list state
   const [friends, setFriends] = useState<ProfileResponse[]>([]);
+  const [friendsTotal, setFriendsTotal] = useState(0);
   const [friendsPage, setFriendsPage] = useState(1);
   const [hasNextFriends, setHasNextFriends] = useState(false);
   const [loadingMoreFriends, setLoadingMoreFriends] = useState(false);
@@ -27,6 +28,7 @@ export default function FriendsPage() {
 
   // Followers list state
   const [followers, setFollowers] = useState<ProfileResponse[]>([]);
+  const [followersTotal, setFollowersTotal] = useState(0);
   const [followersPage, setFollowersPage] = useState(1);
   const [hasNextFollowers, setHasNextFollowers] = useState(false);
   const [loadingMoreFollowers, setLoadingMoreFollowers] = useState(false);
@@ -96,6 +98,7 @@ export default function FriendsPage() {
         })).filter((p: ProfileResponse) => Boolean(p.id));
 
         setFriends(profiles);
+        setFriendsTotal(typeof res.totalCount === "number" ? res.totalCount : profiles.length);
         setFriendsPage(1);
         setHasNextFriends(res.hasNext ?? false);
 
@@ -144,6 +147,7 @@ export default function FriendsPage() {
         })).filter((p: ProfileResponse) => Boolean(p.id));
 
         setFollowers(profiles);
+        setFollowersTotal(typeof res.totalCount === "number" ? res.totalCount : profiles.length);
         setFollowersPage(1);
         setHasNextFollowers(res.hasNext ?? false);
       } catch (err: any) {
@@ -299,6 +303,7 @@ export default function FriendsPage() {
           next.delete(targetId);
           return next;
         });
+        setFriendsTotal((prev) => Math.max(0, prev - 1));
       } else {
         await profileAPI.follow(targetId);
         setFollowingIds((prev) => {
@@ -306,6 +311,7 @@ export default function FriendsPage() {
           next.add(targetId);
           return next;
         });
+        setFriendsTotal((prev) => prev + 1);
         // Remove from recommendations if present
         setRecommendations((prev) => prev.filter((r) => r.id !== targetId));
       }
@@ -314,6 +320,23 @@ export default function FriendsPage() {
     } finally {
       setActioning(null);
     }
+  };
+
+  // Localize backend recommendation reason strings
+  const formatRecommendationReason = (reason?: string | null): string | null => {
+    if (!reason) return null;
+    const mutualMatch = reason.match(/^Followed by (.+) \+(\d+) mutual$/);
+    if (mutualMatch) {
+      return t("ReasonFollowedByMutual", { name: mutualMatch[1], count: mutualMatch[2] });
+    }
+    const singleMatch = reason.match(/^Followed by (.+)$/);
+    if (singleMatch) {
+      return t("ReasonFollowedBy", { name: singleMatch[1] });
+    }
+    if (reason === "Based on recent interactions") return t("ReasonRecentInteractions");
+    if (reason === "Popular active creator") return t("ReasonPopularActiveCreator");
+    if (reason === "Suggested for you") return t("ReasonSuggestedForYou");
+    return reason;
   };
 
   // Modern Redesigned User Card
@@ -372,7 +395,7 @@ export default function FriendsPage() {
             {p.recommendationReason && (
               <div className="text-[11px] font-medium text-blue-600 dark:text-blue-400 mt-1 flex items-center gap-1">
                 <i className="pi pi-sparkles text-[10px]" />
-                <span className="truncate">{p.recommendationReason}</span>
+                <span className="truncate">{formatRecommendationReason(p.recommendationReason)}</span>
               </div>
             )}
           </div>
@@ -428,7 +451,7 @@ export default function FriendsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{t("Title")}</h1>
           <p className="text-sm opacity-70 mt-1">
-            Quản lý và kết nối với mạng lưới bạn bè của bạn
+            {t("Subtitle")}
           </p>
         </div>
       </div>
@@ -450,7 +473,7 @@ export default function FriendsPage() {
                 <div className="flex items-center gap-2">
                   <h2 className="text-lg font-semibold tracking-tight">{t("FollowersTitle")}</h2>
                   <span className="text-xs px-2.5 py-0.5 rounded-full font-medium" style={{ backgroundColor: "var(--border)", opacity: 0.8 }}>
-                    {followers.length}
+                    {followersTotal}
                   </span>
                 </div>
               </div>
@@ -482,7 +505,7 @@ export default function FriendsPage() {
               {loadingFollowers && (
                 <div className="py-8 text-center text-sm opacity-60">
                   <i className="pi pi-spin pi-spinner text-lg mb-2 block" />
-                  Đang tìm kiếm...
+                  {t("Searching")}
                 </div>
               )}
 
@@ -525,7 +548,7 @@ export default function FriendsPage() {
                 <div className="flex items-center gap-2">
                   <h2 className="text-lg font-semibold tracking-tight">{t("FriendsTitle")}</h2>
                   <span className="text-xs px-2.5 py-0.5 rounded-full font-medium" style={{ backgroundColor: "var(--border)", opacity: 0.8 }}>
-                    {friends.length}
+                    {friendsTotal}
                   </span>
                 </div>
               </div>
@@ -557,7 +580,7 @@ export default function FriendsPage() {
               {loadingFollowing && (
                 <div className="py-8 text-center text-sm opacity-60">
                   <i className="pi pi-spin pi-spinner text-lg mb-2 block" />
-                  Đang tìm kiếm...
+                  {t("Searching")}
                 </div>
               )}
 
@@ -600,14 +623,14 @@ export default function FriendsPage() {
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="text-lg font-semibold tracking-tight">{t("SuggestionsTitle")}</h2>
-                <p className="text-xs opacity-70 mt-0.5">Những người bạn có thể quan tâm hoặc có bạn chung</p>
+                <p className="text-xs opacity-70 mt-0.5">{t("SuggestionsSubtitle")}</p>
               </div>
             </div>
 
             {loadingRecommendations && recommendations.length === 0 && (
               <div className="py-8 text-center text-sm opacity-60">
                 <i className="pi pi-spin pi-spinner text-lg mb-2 block" />
-                Đang tải đề xuất...
+                {t("LoadingSuggestions")}
               </div>
             )}
 

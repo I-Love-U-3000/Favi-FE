@@ -175,6 +175,18 @@ export function addLoadedChatConversation(conversationId: string) {
   chatState.loadedConversations.add(conversationId);
 }
 
+export function clearConversationUnread(conversationId: string) {
+  chatState.conversations = chatState.conversations.map((c) =>
+    c.id === conversationId ? { ...c, unreadCount: 0 } : c
+  );
+}
+
+export function incrementConversationUnread(conversationId: string) {
+  chatState.conversations = chatState.conversations.map((c) =>
+    c.id === conversationId ? { ...c, unreadCount: (c.unreadCount ?? 0) + 1 } : c
+  );
+}
+
 export function saveChatListScroll(scrollTop: number) {
   chatState.chatListScrollTop = Math.max(0, scrollTop);
 }

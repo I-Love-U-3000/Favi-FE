@@ -33,6 +33,8 @@ import {
   setConversationMessages,
   appendMessageToConversation,
   addLoadedChatConversation,
+  clearConversationUnread,
+  incrementConversationUnread,
   saveConversationScrollTop,
   saveConversationScroll,
   saveChatListScroll,
@@ -199,19 +201,20 @@ export default function ChatPage() {
         };
       });
 
-      // Preserve local state: keep unreadCount for conversations that have been loaded
+      // Preserve local state: keep unreadCount = 0 for the currently selected conversation,
       // and keep messages for conversations that have been loaded
       setConversations((prev) => {
         const updatedConversations = mapped.map((newConv) => {
           const existingConv = prev.find((c) => c.id === newConv.id);
+          const isSelected = newConv.id === selectedConversationIdRef.current;
           if (existingConv && loadedConversationsRef.current.has(newConv.id)) {
             return {
               ...newConv,
               messages: existingConv.messages,
-              unreadCount: existingConv.unreadCount,
+              unreadCount: isSelected ? 0 : newConv.unreadCount,
             };
           }
-          return newConv;
+          return isSelected ? { ...newConv, unreadCount: 0 } : newConv;
         });
 
         updateChatConversations(
@@ -409,24 +412,22 @@ export default function ChatPage() {
         loadedConversationsRef.current.add(conversation.id);
         addLoadedChatConversation(conversation.id);
 
-        // Mark ALL unread messages as read (not just the last one)
-        // Find messages not from current user that haven't been read yet
+        // Mark the latest unread message as read so backend LastReadMessageId advances to the newest message
         const unreadMessages = mappedMsgs.filter(
           (msg) => msg.senderId !== currentUserId && !msg.readBy?.includes(currentUserId)
         );
 
         if (unreadMessages.length > 0) {
-          // Mark the oldest unread message as read
-          // The backend should automatically mark all earlier messages as read too
-          const oldestUnreadMessage = unreadMessages[0];
+          const latestUnreadMessage = unreadMessages[unreadMessages.length - 1];
           try {
-            await chatAPI.markAsRead(conversation.id, oldestUnreadMessage.backendId);
+            await chatAPI.markAsRead(conversation.id, latestUnreadMessage.backendId);
           } catch (e) {
             console.error("Error marking messages as read", e);
           }
         }
 
         // sync lại vào conversations để ChatList có preview, và reset unreadCount khi load messages
+        clearConversationUnread(conversation.id);
         setConversations((prev) =>
           prev.map((c) =>
             c.id === conversation.id
@@ -530,6 +531,26 @@ export default function ChatPage() {
       setMessagesPage(cachedConv.messagesPage);
       setHasMoreMessages(cachedConv.hasMoreMessages);
       isInitialScrollDoneRef.current = false;
+
+      // Always clear unread badge and mark latest unread message as read when re-opening a cached conversation
+      loadedConversationsRef.current.add(selectedConversationId);
+      addLoadedChatConversation(selectedConversationId);
+      clearConversationUnread(selectedConversationId);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === selectedConversationId ? { ...c, unreadCount: 0 } : c
+        )
+      );
+
+      const unreadMessages = cachedConv.messages.filter(
+        (msg) => msg.senderId !== currentUserId && !msg.readBy?.includes(currentUserId)
+      );
+      if (unreadMessages.length > 0) {
+        const latestUnreadMessage = unreadMessages[unreadMessages.length - 1];
+        chatAPI.markAsRead(selectedConversationId, latestUnreadMessage.backendId).catch((e) => {
+          console.error("Error marking cached conversation messages as read", e);
+        });
+      }
       return;
     }
 
@@ -617,6 +638,12 @@ export default function ChatPage() {
         saveConversationScroll(selectedConversationId, container.scrollTop, isAtBottom);
       }
       isInitialScrollDoneRef.current = false;
+      clearConversationUnread(conversationId);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId ? { ...c, unreadCount: 0 } : c
+        )
+      );
       setSelectedConversationId(conversationId);
     },
     [selectedConversationId]
@@ -648,7 +675,12 @@ export default function ChatPage() {
 
       appendMessageToConversation(message.conversationId, incoming);
 
-      if (message.conversationId === selectedConversationIdRef.current) {
+      const isCurrentSelected =
+        message.conversationId === selectedConversationIdRef.current;
+      const isFromOther =
+        Boolean(message.senderId) && message.senderId !== currentUserId;
+
+      if (isCurrentSelected) {
         setMessages((prev) => {
           if (
             prev.some(
@@ -659,6 +691,12 @@ export default function ChatPage() {
             return prev;
           return [...prev, incoming];
         });
+
+        if (isFromOther && incoming.backendId) {
+          chatAPI
+            .markAsRead(message.conversationId, incoming.backendId)
+            .catch((e) => console.error("Error marking incoming message as read", e));
+        }
 
         if (messagesContainerRef.current) {
           const container = messagesContainerRef.current;
@@ -675,6 +713,8 @@ export default function ChatPage() {
             }, 50);
           }
         }
+      } else if (isFromOther) {
+        incrementConversationUnread(message.conversationId);
       }
 
       setConversations((prev) =>
@@ -682,20 +722,24 @@ export default function ChatPage() {
           c.id === message.conversationId
             ? {
                 ...c,
-                recipient:
-                  message.senderId && message.senderId !== currentUserId
-                    ? {
-                        ...c.recipient,
-                        isOnline: true,
-                        lastActiveAt: new Date().toISOString(),
-                      }
-                    : c.recipient,
+                recipient: isFromOther
+                  ? {
+                      ...c.recipient,
+                      isOnline: true,
+                      lastActiveAt: new Date().toISOString(),
+                    }
+                  : c.recipient,
                 messages: c.messages.some(
                   (m) =>
                     m.backendId?.toLowerCase() === incoming.backendId?.toLowerCase()
                 )
                   ? c.messages
                   : [...c.messages, incoming],
+                unreadCount: isCurrentSelected
+                  ? 0
+                  : isFromOther
+                    ? (c.unreadCount ?? 0) + 1
+                    : c.unreadCount,
                 lastMessagePreview:
                   incoming.text || (incoming.imageUrl ? "[Image]" : "[Attachment]"),
                 lastMessageAt: new Date().toISOString(),
@@ -709,22 +753,17 @@ export default function ChatPage() {
     chatHubRef.current = hub;
 
     if (hub) {
-      const joinCurrent = () => {
+      const markConnected = () => {
         setIsChatHubConnected(true);
-        if (selectedConversationIdRef.current && hub.state === signalR.HubConnectionState.Connected) {
-          hub
-            .invoke("JoinConversation", selectedConversationIdRef.current)
-            .catch((err) => console.error("Error joining conversation:", err));
-        }
       };
 
       if (hub.state === signalR.HubConnectionState.Connected) {
-        joinCurrent();
+        markConnected();
       } else {
         const interval = setInterval(() => {
           if (hub.state === signalR.HubConnectionState.Connected) {
             clearInterval(interval);
-            joinCurrent();
+            markConnected();
           } else if (hub.state === signalR.HubConnectionState.Disconnected) {
             clearInterval(interval);
           }
@@ -732,7 +771,12 @@ export default function ChatPage() {
       }
 
       const onReconnected = () => {
-        joinCurrent();
+        setIsChatHubConnected(true);
+        if (selectedConversationIdRef.current && hub.state === signalR.HubConnectionState.Connected) {
+          hub
+            .invoke("JoinConversation", selectedConversationIdRef.current)
+            .catch((err) => console.error("Error joining conversation:", err));
+        }
       };
 
       const onClose = () => {

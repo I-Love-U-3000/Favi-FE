@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import Link from "next/link";
+import { Link } from "@/i18n/routing";
 import { useTranslations } from "next-intl";
 import ProfileHoverCard from "./ProfileHoverCard";
 import profileAPI from "@/lib/api/profileAPI";
@@ -259,7 +259,7 @@ function FriendItem({ friend }: { friend: ProfileResponse }) {
       }}
     >
       <Link
-        href={`/profiles/${friend.id}`}
+        href={`/profile/${friend.id}`}
         className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 dark:hover:bg-white/5 transition-colors"
       >
         <div className="relative shrink-0">
