@@ -19,44 +19,29 @@ import type {
 } from "@/types";
 import { useAuth } from "@/components/AuthProvider";
 import { useSearchParams } from "next/navigation";
-
-// --------- INTERNAL CHAT TYPES (làm việc với backend) ---------
-interface ChatMessage {
-  backendId: string; // id từ backend (Guid)
-  senderId: string;
-  senderUsername: string;
-  text?: string;
-  timestamp: string;
-  imageUrl?: string;
-  stickerUrl?: string;
-  readBy?: string[]; // Array of profile IDs who have read this message
-  postPreview?: {
-    id: string;
-    authorProfileId: string;
-    caption?: string | null;
-    thumbnailUrl?: string | null;
-    mediasCount: number;
-    createdAt: string;
-  } | null;
-}
-
-interface ChatRecipient {
-  username: string;
-  avatar: string;
-  isOnline: boolean;
-  lastActiveAt?: string;
-  profileId?: string; // Profile ID of the recipient (for read receipts)
-}
-
-interface ChatConversation {
-  id: string; // conversationId từ backend
-  key: string; // key cho UI (ở đây = id luôn)
-  recipient: ChatRecipient;
-  messages: ChatMessage[];
-  unreadCount?: number; // Unread message count
-  lastMessagePreview?: string | null; // Last message preview from backend
-  lastMessageAt?: string | null; // Last message timestamp from backend
-}
+import type {
+  ChatMessage,
+  ChatRecipient,
+  ChatConversation,
+} from "@/lib/cache/chatCache";
+import {
+  getChatCache,
+  updateChatConversations,
+  setSelectedChatConversationId,
+  setChatSearchQuery,
+  getConversationMessages,
+  setConversationMessages,
+  appendMessageToConversation,
+  addLoadedChatConversation,
+  saveConversationScrollTop,
+  saveConversationScroll,
+  saveChatListScroll,
+  getOrCreateChatHubConnection,
+  removeMessageListener,
+  addPresenceListener,
+  removePresenceListener,
+  type ChatPresenceEvent,
+} from "@/lib/cache/chatCache";
 
 // --------- UI TYPES cho ChatList / MessageList ---------
 interface UiMessage {
@@ -95,25 +80,66 @@ export default function ChatPage() {
   const searchParams = useSearchParams();
   const initialConversationId = searchParams.get("conversationId");
 
+  const chatCache = getChatCache(currentUserId);
+  const initialConvId =
+    initialConversationId ||
+    (chatCache.isInitialized ? chatCache.selectedConversationId : null);
+
+  const initialCachedMessages = initialConvId
+    ? getConversationMessages(initialConvId)
+    : undefined;
+
   // ---- TẤT CẢ HOOK LUÔN Ở TOP-LEVEL (KHÔNG RETURN TRƯỚC NỮA) ----
-  const [conversations, setConversations] = useState<ChatConversation[]>([]);
-  const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ChatConversation[]>(
+    chatCache.isInitialized ? chatCache.conversations : []
+  );
+  const [selectedConversationId, setSelectedConversationId] = useState<string | null>(
+    initialConvId
+  );
   const selectedConversationIdRef = useRef(selectedConversationId);
   useEffect(() => {
     selectedConversationIdRef.current = selectedConversationId;
+    setSelectedChatConversationId(selectedConversationId);
   }, [selectedConversationId]);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+  const [messages, setMessages] = useState<ChatMessage[]>(
+    initialCachedMessages ? initialCachedMessages.messages : []
+  );
   const [lastReadMessageId, setLastReadMessageId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>(
+    chatCache.isInitialized ? chatCache.searchQuery : ""
+  );
   const [imageViewerOpen, setImageViewerOpen] = useState(false);
   const [viewingImageUrl, setViewingImageUrl] = useState<string>("");
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
 
+  // Conversation pagination
+  const [conversationsPage, setConversationsPage] = useState(
+    chatCache.isInitialized ? chatCache.conversationsPage : 1
+  );
+  const [hasNextConversations, setHasNextConversations] = useState(
+    chatCache.isInitialized ? chatCache.hasNextConversations : false
+  );
+  const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
+
+  // Messages pagination (infinite scroll up)
+  const [messagesPage, setMessagesPage] = useState(
+    initialCachedMessages ? initialCachedMessages.messagesPage : 1
+  );
+  const [hasMoreMessages, setHasMoreMessages] = useState(
+    initialCachedMessages ? initialCachedMessages.hasMoreMessages : false
+  );
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
+  const isInitialScrollDoneRef = useRef(false);
+
   // Track which conversations have been loaded (to preserve their unreadCount)
-  const loadedConversationsRef = useRef<Set<string>>(new Set());
+  const loadedConversationsRef = useRef<Set<string>>(
+    chatCache.isInitialized ? new Set(chatCache.loadedConversations) : new Set()
+  );
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const chatListContainerRef = useRef<HTMLDivElement>(null);
+  const isRestoringMessagesScrollRef = useRef(false);
   const chatHubRef = useRef<signalR.HubConnection | null>(null);
-  const chatHubInitializedRef = useRef<string | null>(null); // Track initialized userId to prevent duplicate connections
   const [isChatHubConnected, setIsChatHubConnected] = useState(false);
 
   // ---- CALL CONTEXT ----
@@ -127,8 +153,10 @@ export default function ChatPage() {
   // Filter conversations based on search query
   const filteredConversations = useMemo(() => {
     if (!searchQuery.trim()) return conversations;
+    const q = searchQuery.toLowerCase();
     return conversations.filter((conv) =>
-      conv.recipient.username.toLowerCase().includes(searchQuery.toLowerCase())
+      conv.recipient.username.toLowerCase().includes(q) ||
+      (conv.recipient.displayName && conv.recipient.displayName.toLowerCase().includes(q))
     );
   }, [conversations, searchQuery]);
 
@@ -137,10 +165,8 @@ export default function ChatPage() {
     if (!currentUserId) return;
 
     try {
-      const data = (await chatAPI.getConversations(
-        1,
-        50
-      )) as ConversationSummaryResponse[];
+      const res = await chatAPI.getConversations(1, 10);
+      const data = (res.data || res.items || []) as ConversationSummaryResponse[];
 
       const mapped: ChatConversation[] = data.map((c) => {
         const other =
@@ -160,6 +186,7 @@ export default function ChatPage() {
           key: c.id,
           recipient: {
             username: other?.username ?? "unknown",
+            displayName: other?.displayName || other?.username || "unknown",
             avatar: other?.avatarUrl ?? "/avatar-default.svg",
             isOnline,
             lastActiveAt: other?.lastActiveAt,
@@ -174,24 +201,34 @@ export default function ChatPage() {
 
       // Preserve local state: keep unreadCount for conversations that have been loaded
       // and keep messages for conversations that have been loaded
-      setConversations((prev) =>
-        mapped.map((newConv) => {
+      setConversations((prev) => {
+        const updatedConversations = mapped.map((newConv) => {
           const existingConv = prev.find((c) => c.id === newConv.id);
-          // If this conversation was loaded before, preserve its local unreadCount
-          // The backend might return stale unread counts if markAsRead hasn't been processed yet
           if (existingConv && loadedConversationsRef.current.has(newConv.id)) {
             return {
               ...newConv,
               messages: existingConv.messages,
-              unreadCount: existingConv.unreadCount, // Preserve local unread count
+              unreadCount: existingConv.unreadCount,
             };
           }
           return newConv;
-        })
-      );
+        });
 
-      // Only set initial selection if not preserving
-      if (!preserveSelection) {
+        updateChatConversations(
+          updatedConversations,
+          res.page || 1,
+          res.hasNext ?? false,
+          currentUserId
+        );
+
+        return updatedConversations;
+      });
+
+      setConversationsPage(res.page || 1);
+      setHasNextConversations(res.hasNext ?? false);
+
+      // Only set initial selection if not preserving and no selection exists
+      if (!preserveSelection && !selectedConversationIdRef.current) {
         // Ưu tiên mở conversationId từ URL nếu có
         const initialConv =
           (initialConversationId &&
@@ -207,10 +244,70 @@ export default function ChatPage() {
     }
   }, [currentUserId, initialConversationId]);
 
-  // Initial fetch
+  const handleLoadMoreConversations = async () => {
+    if (!currentUserId || loadingMoreConversations || !hasNextConversations) return;
+    setLoadingMoreConversations(true);
+    try {
+      const nextPage = conversationsPage + 1;
+      const res = await chatAPI.getConversations(nextPage, 10);
+      const data = (res.data || res.items || []) as ConversationSummaryResponse[];
+      const mapped: ChatConversation[] = data.map((c) => {
+        const other =
+          c.members.find((m) => m.profileId !== currentUserId) ?? c.members[0];
+
+        const lastActive = other?.lastActiveAt
+          ? new Date(other.lastActiveAt)
+          : null;
+
+        const isOnline =
+          !!lastActive &&
+          Date.now() - lastActive.getTime() < 3 * 60 * 1000;
+
+        return {
+          id: c.id,
+          key: c.id,
+          recipient: {
+            username: other?.username ?? "unknown",
+            displayName: other?.displayName || other?.username || "unknown",
+            avatar: other?.avatarUrl ?? "/avatar-default.svg",
+            isOnline,
+            lastActiveAt: other?.lastActiveAt,
+            profileId: other?.profileId,
+          },
+          messages: [],
+          unreadCount: c.unreadCount,
+          lastMessagePreview: c.lastMessagePreview,
+          lastMessageAt: c.lastMessageAt,
+        };
+      });
+
+      setConversations((prev) => {
+        const existingIds = new Set(prev.map((c) => c.id));
+        const newItems = mapped.filter((c) => !existingIds.has(c.id));
+        const updated = [...prev, ...newItems];
+        updateChatConversations(
+          updated,
+          res.page || nextPage,
+          res.hasNext ?? false,
+          currentUserId
+        );
+        return updated;
+      });
+      setConversationsPage(res.page || nextPage);
+      setHasNextConversations(res.hasNext ?? false);
+    } catch (e) {
+      console.error("Error loading more conversations", e);
+    } finally {
+      setLoadingMoreConversations(false);
+    }
+  };
+
+  // Initial fetch only if not already cached
   useEffect(() => {
-    fetchConversations(false);
-  }, [fetchConversations]);
+    if (!chatCache.isInitialized) {
+      fetchConversations(false);
+    }
+  }, [fetchConversations, chatCache.isInitialized]);
 
   // Periodically refresh conversations to update online status (preserve selection)
   useEffect(() => {
@@ -220,6 +317,47 @@ export default function ChatPage() {
 
     return () => clearInterval(interval);
   }, [fetchConversations]);
+
+  // Restore ChatList scroll position when conversations are loaded/rendered
+  useEffect(() => {
+    if (chatCache.chatListScrollTop > 0 && chatListContainerRef.current) {
+      const target = chatCache.chatListScrollTop;
+      let attempts = 0;
+      const interval = setInterval(() => {
+        attempts++;
+        if (chatListContainerRef.current) {
+          chatListContainerRef.current.scrollTop = target;
+          if (
+            Math.abs(chatListContainerRef.current.scrollTop - target) < 5 ||
+            attempts >= 10
+          ) {
+            clearInterval(interval);
+          }
+        }
+      }, 40);
+      return () => clearInterval(interval);
+    }
+  }, [conversations.length, chatCache.chatListScrollTop]);
+
+  // Save scroll states on unmount
+  useEffect(() => {
+    return () => {
+      if (selectedConversationIdRef.current && messagesContainerRef.current) {
+        const container = messagesContainerRef.current;
+        const threshold = 60;
+        const isAtBottom =
+          container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
+        saveConversationScroll(
+          selectedConversationIdRef.current,
+          container.scrollTop,
+          isAtBottom
+        );
+      }
+      if (chatListContainerRef.current) {
+        saveChatListScroll(chatListContainerRef.current.scrollTop);
+      }
+    };
+  }, []);
 
   // ------------- 2. Hàm load messages cho 1 conversation -------------
   const loadMessages = useCallback(
@@ -231,13 +369,9 @@ export default function ChatPage() {
       }
 
       try {
-        const page = (await chatAPI.getMessages(
-          conversation.id,
-          1,
-          50
-        )) as MessagePageResponse;
-
-        const apiMessages = page.items as MessageResponse[];
+        const page = await chatAPI.getMessages(conversation.id, 1, 50);
+        const apiMessages = (page.items || page.data || []) as MessageResponse[];
+        const total = (page as any).total ?? (page as any).totalCount ?? 0;
 
         const mappedMsgs: ChatMessage[] = apiMessages.map((m) => {
           // Determine if this is a sticker (GIF URLs)
@@ -259,10 +393,21 @@ export default function ChatPage() {
           };
         });
 
+        const hasMore = apiMessages.length < total || (page as any).hasNext === true;
         setMessages(mappedMsgs);
+        setMessagesPage(1);
+        setHasMoreMessages(hasMore);
+        isInitialScrollDoneRef.current = false;
+
+        setConversationMessages(conversation.id, {
+          messages: mappedMsgs,
+          messagesPage: 1,
+          hasMoreMessages: hasMore,
+        });
 
         // Mark this conversation as loaded (to preserve its unreadCount during refreshes)
         loadedConversationsRef.current.add(conversation.id);
+        addLoadedChatConversation(conversation.id);
 
         // Mark ALL unread messages as read (not just the last one)
         // Find messages not from current user that haven't been read yet
@@ -296,100 +441,195 @@ export default function ChatPage() {
     [currentUserId]
   );
 
+  // Auto-fetch older messages when scrolling up
+  const handleMessagesScroll = useCallback(async () => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    if (container.scrollTop < 60 && hasMoreMessages && !loadingOlderMessages && selectedConversationId) {
+      setLoadingOlderMessages(true);
+      const prevScrollHeight = container.scrollHeight;
+      try {
+        const nextPage = messagesPage + 1;
+        const page = await chatAPI.getMessages(selectedConversationId, nextPage, 50);
+        const apiMessages = (page.items || page.data || []) as MessageResponse[];
+        const total = (page as any).total ?? (page as any).totalCount ?? 0;
+        if (apiMessages.length > 0) {
+          const mappedOlderMsgs: ChatMessage[] = apiMessages.map((m) => {
+            const isGif = m.mediaUrl?.toLowerCase().includes('.gif');
+            return {
+              backendId: m.id,
+              senderId: m.senderId,
+              senderUsername: m.username,
+              text: m.content ?? undefined,
+              timestamp: new Date(m.createdAt).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+              imageUrl: isGif ? undefined : (m.mediaUrl ?? undefined),
+              stickerUrl: isGif ? m.mediaUrl : undefined,
+              readBy: m.readBy ?? [],
+              postPreview: m.postPreview ?? undefined,
+            };
+          });
+
+          const hasMore = nextPage * 50 < total || (page as any).hasNext === true;
+          setMessages((prev) => {
+            const existingIds = new Set(prev.map((m) => m.backendId));
+            const newOlder = mappedOlderMsgs.filter((m) => !existingIds.has(m.backendId));
+            const updated = [...newOlder, ...prev];
+            setConversationMessages(selectedConversationId, {
+              messages: updated,
+              messagesPage: nextPage,
+              hasMoreMessages: hasMore,
+            });
+            return updated;
+          });
+          setMessagesPage(nextPage);
+          setHasMoreMessages(hasMore);
+
+          requestAnimationFrame(() => {
+            if (container) {
+              container.scrollTop = container.scrollHeight - prevScrollHeight;
+            }
+          });
+        } else {
+          setHasMoreMessages(false);
+        }
+      } catch (e) {
+        console.error("Error loading older messages", e);
+      } finally {
+        setLoadingOlderMessages(false);
+      }
+    }
+  }, [hasMoreMessages, loadingOlderMessages, messagesPage, selectedConversationId]);
+
+  const handleContainerScroll = useCallback(() => {
+    handleMessagesScroll();
+    const container = messagesContainerRef.current;
+    if (!container || !selectedConversationId) return;
+
+    if (isRestoringMessagesScrollRef.current) return;
+
+    const threshold = 60;
+    const isAtBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
+
+    saveConversationScroll(selectedConversationId, container.scrollTop, isAtBottom);
+  }, [handleMessagesScroll, selectedConversationId]);
+
   // Khi `selectedConversationId` thay đổi (do click hoặc do initial select) thì load messages
   useEffect(() => {
     if (!selectedConversationId) return;
     // Guard: Don't load messages if user is not authenticated
     if (!currentUserId) return;
+
+    // Check if messages for this conversation are already in cache
+    const cachedConv = getConversationMessages(selectedConversationId);
+    if (cachedConv && cachedConv.messages.length > 0) {
+      setMessages(cachedConv.messages);
+      setMessagesPage(cachedConv.messagesPage);
+      setHasMoreMessages(cachedConv.hasMoreMessages);
+      isInitialScrollDoneRef.current = false;
+      return;
+    }
+
     const conv = conversations.find((c) => c.id === selectedConversationId);
     if (!conv) return;
     loadMessages(conv);
   }, [selectedConversationId, loadMessages, currentUserId]);
 
-  // Scroll to bottom when conversation changes or messages are loaded
+  // Sync if URL search parameter changes
   useEffect(() => {
-    if (messagesContainerRef.current && messages.length > 0) {
-      // Use setTimeout to ensure DOM has updated with new messages
-      const timeoutId = setTimeout(() => {
-        if (messagesContainerRef.current) {
-          messagesContainerRef.current.scrollTo({
-            top: messagesContainerRef.current.scrollHeight,
-            behavior: 'auto'
-          });
+    if (initialConversationId && initialConversationId !== selectedConversationId) {
+      setSelectedConversationId(initialConversationId);
+    }
+  }, [initialConversationId, selectedConversationId]);
+
+  // Scroll to bottom or restore position when conversation changes or initial messages are loaded
+  useEffect(() => {
+    if (messagesContainerRef.current && messages.length > 0 && !isInitialScrollDoneRef.current) {
+      isInitialScrollDoneRef.current = true;
+      const cachedConv = selectedConversationId
+        ? getConversationMessages(selectedConversationId)
+        : null;
+
+      isRestoringMessagesScrollRef.current = true;
+
+      const restoreToExactPos =
+        cachedConv &&
+        cachedConv.isAtBottom === false &&
+        typeof cachedConv.scrollTop === "number";
+
+      let attempts = 0;
+      const interval = setInterval(() => {
+        attempts++;
+        const container = messagesContainerRef.current;
+        if (!container || !isRestoringMessagesScrollRef.current) {
+          clearInterval(interval);
+          return;
         }
-      }, 100);
-      return () => clearTimeout(timeoutId);
+
+        if (restoreToExactPos) {
+          const target = cachedConv.scrollTop!;
+          container.scrollTop = target;
+          if (Math.abs(container.scrollTop - target) < 5 || attempts >= 15) {
+            clearInterval(interval);
+            isRestoringMessagesScrollRef.current = false;
+          }
+        } else {
+          // Bottom
+          container.scrollTop = container.scrollHeight - container.clientHeight;
+          if (attempts >= 15) {
+            clearInterval(interval);
+            isRestoringMessagesScrollRef.current = false;
+          }
+        }
+      }, 40);
+
+      const cancelRestoration = () => {
+        isRestoringMessagesScrollRef.current = false;
+      };
+
+      const container = messagesContainerRef.current;
+      container.addEventListener("wheel", cancelRestoration, { passive: true, once: true });
+      container.addEventListener("touchstart", cancelRestoration, { passive: true, once: true });
+      container.addEventListener("pointerdown", cancelRestoration, { passive: true, once: true });
+
+      return () => {
+        clearInterval(interval);
+        if (container) {
+          container.removeEventListener("wheel", cancelRestoration);
+          container.removeEventListener("touchstart", cancelRestoration);
+          container.removeEventListener("pointerdown", cancelRestoration);
+        }
+      };
     }
   }, [selectedConversationId, messages.length]);
 
   const handleConversationSelect = useCallback(
     (conversationId: string) => {
+      // Save current conversation scroll state before switching
+      if (selectedConversationId && messagesContainerRef.current) {
+        const container = messagesContainerRef.current;
+        const threshold = 60;
+        const isAtBottom =
+          container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
+        saveConversationScroll(selectedConversationId, container.scrollTop, isAtBottom);
+      }
+      isInitialScrollDoneRef.current = false;
       setSelectedConversationId(conversationId);
     },
-    []
+    [selectedConversationId]
   );
 
   // ------------- 3. SignalR: Connect to ChatHub and join conversation -------------
   useEffect(() => {
-    // Guard: Don't connect if no user
-    if (!currentUserId) {
-      // Clear the initialized ref when user logs out
-      chatHubInitializedRef.current = null;
-      return;
-    }
+    if (!currentUserId) return;
 
-    // Guard: Don't create a new connection if we already have one for this user
-    if (chatHubInitializedRef.current === currentUserId && chatHubRef.current) {
-      return;
-    }
-
-    const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
-    if (!token) {
-      console.warn("No access token found for SignalR connection");
-      return;
-    }
-
-    const hubUrl = process.env.NEXT_PUBLIC_HUB_URL?.trim().replace(/\/+$/, "");
-    if (!hubUrl) return;
-
-    // Mark this user as initialized
-    chatHubInitializedRef.current = currentUserId;
-
-    // Custom logger to filter out cleanup errors
-    const customLogger = signalR.LogLevel.Information;
-
-    // Build connection
-    const connection = new signalR.HubConnectionBuilder()
-      .withUrl(`${hubUrl}/chatHub`, {
-        skipNegotiation: false,
-        withCredentials: false,
-        accessTokenFactory: () => token || "",
-      })
-      .withAutomaticReconnect({
-        reconnectDelay: [0, 2000, 10000, 30000],
-        maxRetries: 5
-      })
-      .configureLogging({
-        log: (logLevel, message) => {
-          // Filter out expected cleanup errors to reduce console noise
-          if (message.includes('stopped during negotiation') ||
-            message.includes('Failed to start the connection') ||
-            message.includes('connection was stopped')) {
-            return; // Don't log these expected errors
-          }
-          console.log(`[SignalR ${signalR.LogLevel[logLevel]}]`, message);
-        }
-      })
-      .build();
-
-    // Listen for new messages
-    connection.on("ReceiveMessage", (message) => {
+    const handleIncomingMessage = (message: any) => {
       console.log("New message received via SignalR:", message);
 
-      if (message.conversationId !== selectedConversationIdRef.current) return;
-
-      // Determine if incoming message is a sticker (GIF)
-      const isGif = message.mediaUrl?.toLowerCase().includes('.gif');
+      const isGif = message.mediaUrl?.toLowerCase().includes(".gif");
 
       const incoming: ChatMessage = {
         backendId: message.id,
@@ -406,94 +646,139 @@ export default function ChatPage() {
         postPreview: message.postPreview ?? undefined,
       };
 
-      setMessages((prev) => {
-        if (prev.some((x) => x.backendId === incoming.backendId)) return prev;
-        return [...prev, incoming];
-      });
+      appendMessageToConversation(message.conversationId, incoming);
 
-      // update both conversations & selectedConversation preview
+      if (message.conversationId === selectedConversationIdRef.current) {
+        setMessages((prev) => {
+          if (
+            prev.some(
+              (x) =>
+                x.backendId?.toLowerCase() === incoming.backendId?.toLowerCase()
+            )
+          )
+            return prev;
+          return [...prev, incoming];
+        });
+
+        if (messagesContainerRef.current) {
+          const container = messagesContainerRef.current;
+          const wasNearBottom =
+            container.scrollHeight - container.scrollTop - container.clientHeight <= 120;
+          if (wasNearBottom) {
+            setTimeout(() => {
+              if (messagesContainerRef.current) {
+                messagesContainerRef.current.scrollTo({
+                  top: messagesContainerRef.current.scrollHeight,
+                  behavior: "smooth",
+                });
+              }
+            }, 50);
+          }
+        }
+      }
+
       setConversations((prev) =>
         prev.map((c) =>
           c.id === message.conversationId
-            ? { ...c, messages: [...c.messages, incoming] }
+            ? {
+                ...c,
+                recipient:
+                  message.senderId && message.senderId !== currentUserId
+                    ? {
+                        ...c.recipient,
+                        isOnline: true,
+                        lastActiveAt: new Date().toISOString(),
+                      }
+                    : c.recipient,
+                messages: c.messages.some(
+                  (m) =>
+                    m.backendId?.toLowerCase() === incoming.backendId?.toLowerCase()
+                )
+                  ? c.messages
+                  : [...c.messages, incoming],
+                lastMessagePreview:
+                  incoming.text || (incoming.imageUrl ? "[Image]" : "[Attachment]"),
+                lastMessageAt: new Date().toISOString(),
+              }
             : c
         )
       );
-    });
+    };
 
-    // Track connection state
-    connection.onclose(() => {
-      console.log("ChatHub connection closed");
-      setIsChatHubConnected(false);
-    });
+    const hub = getOrCreateChatHubConnection(currentUserId, handleIncomingMessage);
+    chatHubRef.current = hub;
 
-    connection.onreconnecting(() => {
-      console.log("ChatHub reconnecting");
-      setIsChatHubConnected(false);
-    });
-
-    connection.onreconnected(() => {
-      console.log("ChatHub reconnected");
-      setIsChatHubConnected(true);
-      // Re-join the current conversation after reconnecting
-      if (selectedConversationIdRef.current) {
-        connection
-          .invoke("JoinConversation", selectedConversationIdRef.current)
-          .catch((err) => console.error("Error re-joining conversation:", err));
-      }
-    });
-
-    // Start connection
-    connection
-      .start()
-      .then(() => {
-        console.log("ChatHub connected");
+    if (hub) {
+      const joinCurrent = () => {
         setIsChatHubConnected(true);
-        // Join the current conversation after connecting
-        if (selectedConversationIdRef.current) {
-          connection
+        if (selectedConversationIdRef.current && hub.state === signalR.HubConnectionState.Connected) {
+          hub
             .invoke("JoinConversation", selectedConversationIdRef.current)
             .catch((err) => console.error("Error joining conversation:", err));
         }
-      })
-      .catch((error: Error) => {
-        // Silently ignore errors during cleanup (connection stopped while starting/negotiating)
-        const errorMsg = error?.message || '';
-        if (errorMsg.includes('stopped') || errorMsg.includes('negotiation') || errorMsg.includes('Failed to start')) {
-          // Expected error during cleanup, don't log
-          return;
-        }
-        console.error("Error connecting to ChatHub:", error);
-        setIsChatHubConnected(false);
-      });
+      };
 
-    chatHubRef.current = connection;
-
-    // Cleanup on unmount or when currentUserId changes
-    return () => {
-      setIsChatHubConnected(false);
-      // Stop the old connection safely
-      if (chatHubRef.current) {
-        const oldConnection = chatHubRef.current;
-        chatHubRef.current = null;
-        // Stop the connection and ignore any errors during cleanup
-        oldConnection.stop().catch((err) => {
-          // Silently ignore errors during cleanup to prevent console spam
-          if (err && typeof err === 'object' && 'message' in err) {
-            const msg = (err as { message: string }).message;
-            // Only log unexpected errors, not expected cleanup errors
-            if (!msg.includes('stopped') && !msg.includes('negotiation')) {
-              console.warn("SignalR cleanup warning:", msg);
-            }
+      if (hub.state === signalR.HubConnectionState.Connected) {
+        joinCurrent();
+      } else {
+        const interval = setInterval(() => {
+          if (hub.state === signalR.HubConnectionState.Connected) {
+            clearInterval(interval);
+            joinCurrent();
+          } else if (hub.state === signalR.HubConnectionState.Disconnected) {
+            clearInterval(interval);
           }
-        });
+        }, 100);
       }
+
+      const onReconnected = () => {
+        joinCurrent();
+      };
+
+      const onClose = () => {
+        setIsChatHubConnected(false);
+      };
+
+      hub.onreconnected(onReconnected);
+      hub.onclose(onClose);
+    }
+
+    return () => {
+      removeMessageListener(handleIncomingMessage);
     };
   }, [currentUserId]);
 
-  // Join/leave conversation groups when selection changes
+  // Real-time active status listener
   useEffect(() => {
-    if (!chatHubRef.current || !selectedConversationId) return;
+    if (!currentUserId) return;
+    const handlePresence = (ev: ChatPresenceEvent) => {
+      if (ev.userId === currentUserId) return;
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id === ev.conversationId || c.recipient.profileId === ev.userId) {
+            return {
+              ...c,
+              recipient: {
+                ...c.recipient,
+                isOnline: ev.isOnline,
+                lastActiveAt: ev.isOnline ? new Date().toISOString() : c.recipient.lastActiveAt,
+              },
+            };
+          }
+          return c;
+        })
+      );
+    };
+
+    addPresenceListener(handlePresence);
+    return () => {
+      removePresenceListener(handlePresence);
+    };
+  }, [currentUserId]);
+
+  // Join/leave conversation groups when selection changes or hub connects
+  useEffect(() => {
+    if (!chatHubRef.current || !selectedConversationId || !isChatHubConnected) return;
 
     // Only join if the connection is actually connected
     if (chatHubRef.current.state === signalR.HubConnectionState.Connected) {
@@ -510,7 +795,7 @@ export default function ChatPage() {
           .catch((err) => console.error("Error leaving conversation:", err));
       }
     };
-  }, [selectedConversationId]);
+  }, [selectedConversationId, isChatHubConnected]);
 
   // ---- CALL HANDLER (uses global CallProvider) ----
   const handleStartCall = useCallback(async (callType: CallType) => {
@@ -525,14 +810,12 @@ export default function ChatPage() {
       return;
     }
 
-    // Use global call context to start the call with recipient username, avatar, and display name
+    // Use global call context to start the call with recipient username
     await call.startCall(
       selectedConversation.id,
       recipientId,
       callType,
-      selectedConversation.recipient.username,
-      selectedConversation.recipient.avatar,
-      selectedConversation.recipient.username // Use username as display name (can be changed later)
+      selectedConversation.recipient.username
     );
   }, [selectedConversation, call]);
 
@@ -568,15 +851,45 @@ export default function ChatPage() {
           postPreview: sent.postPreview ?? undefined,
         };
 
-        setMessages((prev) => [...prev, msg]);
+        setMessages((prev) => {
+          if (
+            prev.some(
+              (x) => x.backendId?.toLowerCase() === msg.backendId?.toLowerCase()
+            )
+          )
+            return prev;
+          return [...prev, msg];
+        });
 
         setConversations((prev) =>
           prev.map((c) =>
             c.id === selectedConversationId
-              ? { ...c, messages: [...c.messages, msg] }
+              ? {
+                  ...c,
+                  messages: c.messages.some(
+                    (m) =>
+                      m.backendId?.toLowerCase() === msg.backendId?.toLowerCase()
+                  )
+                    ? c.messages
+                    : [...c.messages, msg],
+                  lastMessagePreview:
+                    msg.text || (msg.imageUrl ? "[Image]" : "[Attachment]"),
+                  lastMessageAt: new Date().toISOString(),
+                }
               : c
           )
         );
+
+        appendMessageToConversation(selectedConversationId, msg);
+
+        setTimeout(() => {
+          if (messagesContainerRef.current) {
+            messagesContainerRef.current.scrollTo({
+              top: messagesContainerRef.current.scrollHeight,
+              behavior: "smooth",
+            });
+          }
+        }, 50);
       } catch (e) {
         console.error("Error sending message", e);
       }
@@ -670,7 +983,9 @@ export default function ChatPage() {
         <div className="flex gap-0 flex-1 overflow-hidden">
           {/* Sidebar danh sách hội thoại */}
           <aside
-            className="w-full md:w-1/3 lg:w-1/4 flex flex-col"
+            className={`w-full md:w-1/3 lg:w-1/4 flex-col ${
+              selectedConversationId ? "hidden md:flex" : "flex"
+            }`}
             style={{ borderRight: "1px solid var(--border)" }}
           >
             <div className="p-4 pb-2">
@@ -685,7 +1000,10 @@ export default function ChatPage() {
                   type="text"
                   placeholder={t("SearchConversations")}
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setChatSearchQuery(e.target.value);
+                  }}
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl text-sm transition-all duration-200"
                   style={{
                     backgroundColor: "var(--bg-primary)",
@@ -707,7 +1025,10 @@ export default function ChatPage() {
                 {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => setSearchQuery("")}
+                    onClick={() => {
+                      setSearchQuery("");
+                      setChatSearchQuery("");
+                    }}
                     className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center justify-center w-5 h-5 rounded-full transition-colors hover:bg-black/10 dark:hover:bg-white/10"
                     style={{ color: "var(--text-secondary)" }}
                   >
@@ -716,10 +1037,16 @@ export default function ChatPage() {
                 )}
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto px-4 pb-4">
+            <div
+              ref={chatListContainerRef}
+              className="flex-1 overflow-y-auto px-4 pb-4"
+              onScroll={(e) => {
+                saveChatListScroll(e.currentTarget.scrollTop);
+              }}
+            >
               <ChatList
                 userId={currentUserId}
-                onClose={() => { }}
+                onClose={() => {}}
                 onSelect={(conversationKey: string) => {
                   const conv = conversations.find((c) => c.key === conversationKey);
                   if (conv) {
@@ -727,22 +1054,35 @@ export default function ChatPage() {
                   }
                 }}
                 conversations={uiConversations}
+                hasNext={hasNextConversations}
+                loadingMore={loadingMoreConversations}
+                onLoadMore={handleLoadMoreConversations}
               />
             </div>
           </aside>
 
           {/* Khu chat */}
-          <section className="w-full md:w-2/3 lg:w-3/4 flex flex-col">
+          <section
+            className={`w-full md:w-2/3 lg:w-3/4 flex-col ${
+              !selectedConversationId ? "hidden md:flex" : "flex"
+            }`}
+          >
             {selectedConversation ? (
               <>
                 <ChatHeader
                   recipient={selectedConversation.recipient}
-                  onBack={() => { }}
+                  onBack={() => setSelectedConversationId(null)}
                   onInfoClick={() => setMediaGalleryOpen(true)}
                   onVoiceCall={() => handleStartCall("audio")}
                   onVideoCall={() => handleStartCall("video")}
                 />
-                <div ref={messagesContainerRef} className="flex-1 overflow-y-auto">
+                <div ref={messagesContainerRef} className="flex-1 overflow-y-auto" onScroll={handleContainerScroll}>
+                  {loadingOlderMessages && (
+                    <div className="py-2 text-center text-xs opacity-60 flex items-center justify-center gap-1.5">
+                      <i className="pi pi-spin pi-spinner text-xs" />
+                      <span>Loading older messages...</span>
+                    </div>
+                  )}
                   <MessageList
                     messages={uiMessages}
                     currentUser={currentUserId}

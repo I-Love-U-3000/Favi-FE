@@ -1,9 +1,9 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, ReactNode } from "react";
-import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
+import { HubConnection, HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import { useAuth } from "@/components/AuthProvider";
-import { NotificationDto, PagedResult } from "@/types";
+import { NotificationDto, PagedResult, PaginationResult } from "@/types";
 import notificationAPI, { normalizeNotification } from "@/lib/api/notificationAPI";
 import { toast } from "@/hooks/use-toast";
 
@@ -11,10 +11,11 @@ interface SignalRContextValue {
   notifications: NotificationDto[];
   unreadCount: number;
   isConnected: boolean;
-  fetchNotifications: (page?: number, pageSize?: number) => Promise<PagedResult<NotificationDto> | undefined>;
+  fetchNotifications: (page?: number, pageSize?: number) => Promise<(PagedResult<NotificationDto> & { data?: NotificationDto[]; hasNext?: boolean }) | undefined>;
   markAsRead: (notificationId: string) => Promise<boolean>;
   markAllAsRead: () => Promise<boolean>;
   deleteNotification: (notificationId: string) => Promise<boolean>;
+  deleteAllRead: () => Promise<boolean>;
 }
 
 const SignalRContext = createContext<SignalRContextValue | undefined>(undefined);
@@ -26,22 +27,27 @@ export function SignalRProvider({ children }: { children: ReactNode }) {
   const [isConnected, setIsConnected] = useState(false);
   const notificationIds = useRef(new Set<string>());
 
-  const connectionRef = useRef<ReturnType<typeof HubConnectionBuilder> | null>(null);
+  const connectionRef = useRef<HubConnection | null>(null);
   const isInitializedRef = useRef<string | null>(null); // Track userId to prevent duplicate connections
 
   // Fetch notifications from API
-  const fetchNotifications = async (page = 1, pageSize = 20) => {
+  const fetchNotifications = async (page = 1, pageSize = 10) => {
     if (!user || !user.id) {
       console.warn("Cannot fetch notifications: user not authenticated");
       return undefined;
     }
     try {
       const data = await notificationAPI.getNotifications(page, pageSize);
-      data.items.forEach(item => notificationIds.current.add(item.id));
+      const items = data.items || data.data || [];
+      items.forEach(item => notificationIds.current.add(item.id));
       if (page === 1) {
-        setNotifications(data.items);
+        setNotifications(items);
       } else {
-        setNotifications(prev => [...prev, ...data.items.filter(item => !prev.some(n => n.id === item.id))]);
+        setNotifications(prev => {
+          const existingIds = new Set(prev.map(n => n.id));
+          const uniqueNew = items.filter(n => !existingIds.has(n.id));
+          return [...prev, ...uniqueNew];
+        });
       }
       return data;
     } catch (error) {
@@ -116,6 +122,18 @@ export function SignalRProvider({ children }: { children: ReactNode }) {
       return true;
     } catch (error) {
       console.error("Error deleting notification:", error);
+      return false;
+    }
+  };
+
+  // Delete all read notifications
+  const deleteAllRead = async () => {
+    try {
+      await notificationAPI.deleteAllRead();
+      setNotifications(prev => prev.filter(n => !n.isRead));
+      return true;
+    } catch (error) {
+      console.error("Error deleting all read notifications:", error);
       return false;
     }
   };
@@ -264,6 +282,7 @@ export function SignalRProvider({ children }: { children: ReactNode }) {
     markAsRead,
     markAllAsRead,
     deleteNotification,
+    deleteAllRead,
   };
 
   return <SignalRContext.Provider value={value}>{children}</SignalRContext.Provider>;

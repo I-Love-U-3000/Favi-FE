@@ -4,8 +4,11 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Dialog } from "primereact/dialog";
 import { Button } from "primereact/button";
+import { confirmDialog } from "primereact/confirmdialog";
 import { useSignalRContext } from "@/lib/contexts/SignalRContext";
 import { NotificationDto, NotificationType } from "@/types";
+import { notificationTypeToString } from "@/types";
+import { useTranslations } from "next-intl";
 
 interface NotificationDialogProps {
   visible: boolean;
@@ -14,24 +17,43 @@ interface NotificationDialogProps {
 
 export default function NotificationDialog({ visible, onHide }: NotificationDialogProps) {
   const router = useRouter();
-  const { notifications: notificationState, unreadCount, isConnected, fetchNotifications, markAsRead, markAllAsRead, deleteNotification } = useSignalRContext();
+  const t = useTranslations("Notifications");
+  const { notifications: notificationState, unreadCount, isConnected, fetchNotifications, markAsRead, markAllAsRead, deleteNotification, deleteAllRead } = useSignalRContext();
   const notifications = Array.isArray(notificationState) ? notificationState : [];
+  const [isDeletingRead, setIsDeletingRead] = useState(false);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
-    if (visible && page === 1) {
-      loadMoreNotifications();
+    if (visible) {
+      setPage(1);
+      (async () => {
+        const result = await fetchNotifications(1, 10);
+        if (result) {
+          setHasMore(result.hasNext ?? false);
+        }
+      })();
     }
   // Fetch on opening only; context functions change with notification state.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const loadMoreNotifications = async (nextPage = page) => {
-    const result = await fetchNotifications(nextPage, 20);
-    if (result) {
-      const items = Array.isArray(result.items) ? result.items : [];
-      setHasMore((nextPage === 1 ? items.length : notifications.length + items.length) < result.totalCount);
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const result = await fetchNotifications(nextPage, 10);
+      if (result) {
+        const items = Array.isArray(result.items) ? result.items : Array.isArray(result.data) ? result.data : [];
+        setHasMore(result.hasNext ?? (notifications.length + items.length < (result.totalCount ?? 0)));
+        setPage(result.page || nextPage);
+      }
+    } catch (e: any) {
+      console.error("Failed to load more notifications:", e);
+    } finally {
+      setLoadingMore(false);
     }
   };
 
@@ -107,39 +129,61 @@ export default function NotificationDialog({ visible, onHide }: NotificationDial
         <div className="flex items-center justify-between w-full">
           <div className="flex items-center gap-2">
             <i className="pi pi-bell text-xl" />
-            <span className="font-semibold">Notifications</span>
+            <span className="font-semibold">{t("Title")}</span>
           </div>
           <div className="flex items-center gap-2">
             {unreadCount > 0 && (
               <Button
-                label="Mark all read"
-                className="p-button-text p-button-sm"
+                label={t("MarkAllRead")}
+                className="p-button-text p-button-sm text-xs"
                 onClick={markAllAsRead}
               />
             )}
+            {notifications.some(n => n.isRead) && (
+              <Button
+                label={t("DeleteRead")}
+                icon={isDeletingRead ? "pi pi-spin pi-spinner" : "pi pi-trash"}
+                disabled={isDeletingRead}
+                className="p-button-text p-button-sm p-button-danger text-xs rounded-lg"
+                onClick={() => {
+                  confirmDialog({
+                    message: t("DeleteAllReadConfirm"),
+                    header: t("DeleteRead"),
+                    icon: "pi pi-exclamation-triangle",
+                    acceptClassName: "p-button-danger rounded-xl px-4 py-2 text-sm",
+                    rejectClassName: "p-button-text rounded-xl px-4 py-2 text-sm",
+                    accept: async () => {
+                      setIsDeletingRead(true);
+                      await deleteAllRead();
+                      setIsDeletingRead(false);
+                    },
+                  });
+                }}
+              />
+            )}
             <div
-              className={`w-2 h-2 rounded-full ${
-                isConnected ? "bg-green-500" : "bg-red-500"
+              className={`w-2.5 h-2.5 rounded-full transition-colors ${
+                isConnected ? "bg-emerald-500 shadow-sm shadow-emerald-500/50" : "bg-rose-500 shadow-sm shadow-rose-500/50"
               }`}
-              title={isConnected ? "Connected" : "Disconnected"}
+              title={isConnected ? t("Connected") : t("Disconnected")}
             />
           </div>
         </div>
       }
       style={{ width: "90vw", maxWidth: "600px", height: "80vh" }}
-      className="rounded-xl"
+      className="rounded-2xl overflow-hidden shadow-2xl"
       contentClassName="!p-0"
-      headerClassName="!py-3 !px-4 border-b"
+      headerClassName="!py-3.5 !px-5 border-b"
     >
-      <style>{`.notif-item:hover { background-color: var(--bg) !important; }`}</style>
+      <style>{`.notif-item:hover { background-color: var(--bg-hover) !important; }`}</style>
       <div className="flex flex-col h-full" style={{ color: "var(--text)" }}>
         {/* Unread count banner */}
         {unreadCount > 0 && (
           <div
-            className="px-4 py-2 text-sm text-center"
+            className="px-4 py-2 text-xs font-semibold text-center tracking-wide"
             style={{ backgroundColor: "var(--primary)", color: "white" }}
           >
-            {unreadCount} unread notification{unreadCount > 1 ? "s" : ""}
+            {t("UnreadBanner", { count: unreadCount })}
           </div>
         )}
 
@@ -149,7 +193,7 @@ export default function NotificationDialog({ visible, onHide }: NotificationDial
             <div className="flex items-center justify-center h-64 opacity-70">
               <div className="text-center">
                 <i className="pi pi-bell text-4xl mb-2" />
-                <p>No notifications yet</p>
+                <p>{t("Empty")}</p>
               </div>
             </div>
           ) : (
@@ -160,7 +204,7 @@ export default function NotificationDialog({ visible, onHide }: NotificationDial
                   onClick={() => handleClickNotification(notification)}
                   className="w-full text-left notif-item transition-colors cursor-pointer"
                   style={{
-                    backgroundColor: !notification.isRead ? "var(--bg-highlight)" : "transparent",
+                    backgroundColor: !notification.isRead ? "var(--primary-subtle, rgba(37, 99, 235, 0.08))" : "transparent",
                   }}
                 >
                   <div className="p-4 flex items-start gap-3">
@@ -211,16 +255,27 @@ export default function NotificationDialog({ visible, onHide }: NotificationDial
           )}
 
           {hasMore && notifications.length > 0 && (
-            <button
-              onClick={() => {
-                setPage((p) => p + 1);
-                loadMoreNotifications(page + 1);
-              }}
-              className="w-full p-3 text-center text-sm notif-item transition-colors"
-              style={{ color: 'var(--primary)' }}
-            >
-              Load more
-            </button>
+            <div className="p-4 flex justify-center border-t" style={{ borderColor: "var(--border)" }}>
+              <button
+                type="button"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className="px-6 py-2 rounded-full font-medium text-xs transition-all shadow-sm hover:shadow flex items-center gap-2 disabled:opacity-50"
+                style={{
+                  backgroundColor: "var(--primary, #3b82f6)",
+                  color: "white",
+                }}
+              >
+                {loadingMore ? (
+                  <>
+                    <i className="pi pi-spin pi-spinner text-xs" />
+                    <span>{t("Loading")}</span>
+                  </>
+                ) : (
+                  <span>{t("LoadMore")}</span>
+                )}
+              </button>
+            </div>
           )}
         </div>
       </div>

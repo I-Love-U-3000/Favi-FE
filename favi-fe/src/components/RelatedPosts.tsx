@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Link } from "@/i18n/routing";
 import postAPI from "@/lib/api/postAPI";
 import type { PostResponse } from "@/types";
+import PostSkeleton from "@/components/PostSkeleton";
 
 interface RelatedPostsProps {
   postId: string;
@@ -12,25 +13,63 @@ interface RelatedPostsProps {
 
 export default function RelatedPosts({ postId, className = "" }: RelatedPostsProps) {
   const [posts, setPosts] = useState<PostResponse[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasNext, setHasNext] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [nsfwConfirmed, setNsfwConfirmed] = useState<Set<string>>(new Set());
 
   useEffect(() => {
+    let cancelled = false;
     const loadRelated = async () => {
+      setLoading(true);
       try {
-        const result = await postAPI.getRelated(postId, 1, 12);
-        // Filter to only posts with media
-        setPosts((result.items || []).filter((p: PostResponse) => (p.medias || []).length > 0));
+        const result = await postAPI.getRelated(postId, 1, 10);
+        if (cancelled) return;
+        const items = result.data || result.items || [];
+        setPosts(items.filter((p: PostResponse) => (p.medias || []).length > 0));
+        setPage(1);
+        setHasNext(result.hasNext ?? false);
       } catch (e) {
-        console.error("Failed to load related posts:", e);
+        if (!cancelled) console.error("Failed to load related posts:", e);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     loadRelated();
+    return () => {
+      cancelled = true;
+    };
   }, [postId]);
 
-  if (loading) return <div className="text-sm opacity-70">Loading related posts…</div>;
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasNext) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const result = await postAPI.getRelated(postId, nextPage, 10);
+      const items = result.data || result.items || [];
+      const filtered = items.filter((p: PostResponse) => (p.medias || []).length > 0);
+      setPosts((prev) => [...prev, ...filtered]);
+      setPage(result.page || nextPage);
+      setHasNext(result.hasNext ?? false);
+    } catch (e) {
+      console.error("Failed to load more related posts:", e);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className={className}>
+        <div className="text-sm font-semibold mb-3" style={{ color: "var(--text)" }}>
+          Related Posts
+        </div>
+        <PostSkeleton variant="grid" count={4} />
+      </div>
+    );
+  }
   if (posts.length === 0) return null;
 
   return (
@@ -42,7 +81,7 @@ export default function RelatedPosts({ postId, className = "" }: RelatedPostsPro
         {posts.map((p) => (
           <Link key={p.id} href={`/posts/${p.id}`} className="group relative overflow-hidden rounded-xl ring-1 ring-black/5">
             <img
-              src={p.medias![0].thumbnailUrl || p.medias![0].url}
+              src={p.medias?.[0]?.thumbnailUrl || p.medias?.[0]?.url || "/avatar-default.svg"}
               alt={p.caption ?? ""}
               className={`h-44 w-full object-cover transition-transform group-hover:scale-105 ${
                 p.isNSFW && !nsfwConfirmed.has(p.id) ? "blur-2xl scale-110" : ""
@@ -66,7 +105,24 @@ export default function RelatedPosts({ postId, className = "" }: RelatedPostsPro
             )}
           </Link>
         ))}
+        {loadingMore && <PostSkeleton variant="grid" count={4} wrap={false} />}
       </div>
+
+      {!loadingMore && hasNext && (
+        <div className="mt-4 flex justify-center">
+          <button
+            type="button"
+            onClick={handleLoadMore}
+            className="px-5 py-2 rounded-full font-medium text-xs transition-all shadow-sm hover:shadow flex items-center gap-2"
+            style={{
+              backgroundColor: "var(--primary, #3b82f6)",
+              color: "white",
+            }}
+          >
+            <span>Load more</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -7,21 +7,30 @@ import type { StoryFeedResponse } from "@/types";
 import { useTranslations } from "next-intl";
 import StoryViewerDialog from "@/components/StoryViewerDialog";
 import StoryCreateDialog from "@/components/StoryCreateDialog";
-
-interface StoryItem {
-  profileId: string;
-  username: string;
-  avatarUrl: string | null;
-  stories: StoryFeedResponse["stories"];
-  hasViewed: boolean;
-}
+import {
+  getHomeStoriesCache,
+  updateHomeStoriesCache,
+  type StoryItem,
+} from "@/lib/cache/homeCache";
 
 export default function StoryFeedStrip() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const t = useTranslations("Stories");
-  const [stories, setStories] = useState<StoryItem[]>([]);
-  const [storyFeeds, setStoryFeeds] = useState<StoryFeedResponse[]>([]);
-  const [loading, setLoading] = useState(false);
+
+  const cachedStories = getHomeStoriesCache(user?.id);
+
+  const [stories, setStories] = useState<StoryItem[]>(
+    cachedStories.isInitialized ? cachedStories.stories : []
+  );
+  const [storyFeeds, setStoryFeeds] = useState<StoryFeedResponse[]>(
+    cachedStories.isInitialized ? cachedStories.storyFeeds : []
+  );
+  const [loading, setLoading] = useState(!cachedStories.isInitialized);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(cachedStories.isInitialized ? cachedStories.page : 1);
+  const [hasNext, setHasNext] = useState(
+    cachedStories.isInitialized ? cachedStories.hasNext : false
+  );
   const [error, setError] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [selectedProfileId, setSelectedProfileId] = useState<string | undefined>();
@@ -30,6 +39,7 @@ export default function StoryFeedStrip() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
+    if (cachedStories.isInitialized) return;
 
     let cancelled = false;
 
@@ -37,7 +47,8 @@ export default function StoryFeedStrip() {
       setLoading(true);
       setError(null);
       try {
-        const feed = await storyAPI.getFeed();
+        const res = await storyAPI.getFeed(1, 8);
+        const feed = res.data || res.items || [];
 
         if (!cancelled) {
           const storyItems: StoryItem[] = feed.map((item) => ({
@@ -47,8 +58,22 @@ export default function StoryFeedStrip() {
             stories: item.stories,
             hasViewed: item.stories.every((s) => s.hasViewed),
           }));
+          const loadedPage = res.page || 1;
+          const loadedHasNext = res.hasNext ?? false;
+
           setStories(storyItems);
           setStoryFeeds(feed);
+          setPage(loadedPage);
+          setHasNext(loadedHasNext);
+
+          updateHomeStoriesCache({
+            stories: storyItems,
+            storyFeeds: feed,
+            page: loadedPage,
+            hasNext: loadedHasNext,
+            isInitialized: true,
+            userId: user?.id,
+          });
         }
       } catch (e: any) {
         if (!cancelled) {
@@ -63,7 +88,45 @@ export default function StoryFeedStrip() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, t]);
+  }, [isAuthenticated, t, cachedStories.isInitialized, user?.id]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasNext) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const res = await storyAPI.getFeed(nextPage, 8);
+      const newFeed = res.data || res.items || [];
+      const newItems: StoryItem[] = newFeed.map((item) => ({
+        profileId: item.profileId,
+        username: item.profileUsername,
+        avatarUrl: item.profileAvatarUrl,
+        stories: item.stories,
+        hasViewed: item.stories.every((s) => s.hasViewed),
+      }));
+      const updatedStories = [...stories, ...newItems];
+      const updatedFeeds = [...storyFeeds, ...newFeed];
+      const updatedPage = res.page || nextPage;
+      const updatedHasNext = res.hasNext ?? false;
+
+      setStories(updatedStories);
+      setStoryFeeds(updatedFeeds);
+      setPage(updatedPage);
+      setHasNext(updatedHasNext);
+
+      updateHomeStoriesCache({
+        stories: updatedStories,
+        storyFeeds: updatedFeeds,
+        page: updatedPage,
+        hasNext: updatedHasNext,
+        userId: user?.id,
+      });
+    } catch (e: any) {
+      console.error("Failed to load more stories:", e);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   // Show nothing for unauthenticated users
   if (!isAuthenticated) {
@@ -114,7 +177,8 @@ export default function StoryFeedStrip() {
             // Trigger a refresh by setting loading and clearing stories
             setLoading(true);
             setStories([]);
-            storyAPI.getFeed().then((feed) => {
+            storyAPI.getFeed(1, 8).then((res) => {
+              const feed = res.data || res.items || [];
               const storyItems: StoryItem[] = feed.map((item) => ({
                 profileId: item.profileId,
                 username: item.profileUsername,
@@ -124,6 +188,8 @@ export default function StoryFeedStrip() {
               }));
               setStories(storyItems);
               setStoryFeeds(feed);
+              setPage(res.page || 1);
+              setHasNext(res.hasNext ?? false);
             }).catch(console.error).finally(() => setLoading(false));
           }}
         />
@@ -137,7 +203,7 @@ export default function StoryFeedStrip() {
         className="w-full border-b overflow-hidden"
         style={{ borderColor: "var(--border)" }}
       >
-        <div className="flex gap-4 py-4 px-2 overflow-x-auto no-scrollbar">
+        <div className="flex gap-4 py-4 px-2 overflow-x-auto no-scrollbar items-center">
           {stories.map((story) => (
             <StoryItem
               key={story.profileId}
@@ -162,6 +228,27 @@ export default function StoryFeedStrip() {
               }}
             />
           ))}
+
+          {hasNext && (
+            <button
+              type="button"
+              onClick={handleLoadMore}
+              disabled={loadingMore}
+              className="shrink-0 flex flex-col items-center gap-1.5 group disabled:opacity-50"
+              title="Load more stories"
+            >
+              <div className="w-14 h-14 rounded-full border-2 border-dashed border-sky-400 dark:border-sky-500 hover:border-sky-500 dark:hover:border-sky-400 flex items-center justify-center transition-all bg-sky-50/50 dark:bg-sky-950/20 group-hover:scale-105">
+                {loadingMore ? (
+                  <i className="pi pi-spin pi-spinner text-sky-500 text-base" />
+                ) : (
+                  <i className="pi pi-plus text-sky-500 text-base group-hover:rotate-90 transition-transform" />
+                )}
+              </div>
+              <span className="text-xs text-center max-w-[70px] truncate" style={{ color: "var(--text)" }}>
+                {loadingMore ? "Loading..." : "More"}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -173,19 +260,20 @@ export default function StoryFeedStrip() {
           // They will be reset when the dialog opens again
         }}
         initialProfileId={selectedProfileId}
-        initialStoryFeed={selectedStoryFeed}
+        initialStoryFeed={selectedStoryFeed || undefined}
         onStoriesViewed={() => {
           // Refresh stories to update hasViewed state
           storyAPI.getFeed().then((feed) => {
-            const storyItems: StoryItem[] = feed.map((item) => ({
+            const items = Array.isArray(feed) ? feed : (feed as any)?.data ?? (feed as any)?.items ?? [];
+            const storyItems: StoryItem[] = items.map((item: any) => ({
               profileId: item.profileId,
               username: item.profileUsername,
               avatarUrl: item.profileAvatarUrl,
               stories: item.stories,
-              hasViewed: item.stories.every((s) => s.hasViewed),
+              hasViewed: item.stories.every((s: any) => s.hasViewed),
             }));
             setStories(storyItems);
-            setStoryFeeds(feed);
+            setStoryFeeds(items);
           }).catch(console.error);
         }}
       />

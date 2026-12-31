@@ -19,6 +19,9 @@ import PostReactorsDialog from "@/components/PostReactorsDialog";
 import CommentReactorsDialog from "@/components/CommentReactorsDialog";
 import RelatedPosts from "@/components/RelatedPosts";
 import AddToTasteButton from "@/components/AddToTasteButton";
+import PostSkeleton from "@/components/PostSkeleton";
+import { getHomeFeedCache, updateHomePostReaction, updateHomePostCommentCount } from "@/lib/cache/homeCache";
+import { getSearchPageCache } from "@/lib/cache/searchCache";
 
 type PrivacyKind = "Public" | "Followers" | "Private";
 
@@ -40,25 +43,50 @@ export default function PostPage() {
   const routeParams = useParams() as any;
   const id = Array.isArray(routeParams?.id) ? routeParams.id[0] : String(routeParams?.id || "");
 
-  const [loading, setLoading] = useState(true);
+  const [post, setPost] = useState<PostResponse | null>(() => {
+    const fromHome = getHomeFeedCache().posts.find((p) => p.id === id);
+    if (fromHome) return fromHome;
+    const searchCache = getSearchPageCache();
+    const fromSearch =
+      searchCache.keyword.results.find((p) => p.id === id) ||
+      searchCache.semantic.results.find((p) => p.id === id) ||
+      searchCache.tag.results.find((p) => p.id === id);
+    return fromSearch || null;
+  });
+  const [loading, setLoading] = useState(() => {
+    const hasInHome = getHomeFeedCache().posts.some((p) => p.id === id);
+    if (hasInHome) return false;
+    const searchCache = getSearchPageCache();
+    return !(
+      searchCache.keyword.results.some((p) => p.id === id) ||
+      searchCache.semantic.results.some((p) => p.id === id) ||
+      searchCache.tag.results.some((p) => p.id === id)
+    );
+  });
   const [error, setError] = useState<string | null>(null);
-  const [post, setPost] = useState<PostResponse | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      setLoading(true);
+      if (!post) {
+        setLoading(true);
+      }
       setError(null);
       try {
         const p = await postAPI.getById(id);
-        if (!cancelled) setPost(p);
+        if (!cancelled) {
+          setPost(p);
+          updateHomePostReaction(id, p.reactions);
+        }
       } catch (e: any) {
         if (!cancelled) {
           if (e?.status === 404) {
             notFound();
             return;
           }
-          setError(e?.error || e?.message || "Failed to load post");
+          if (!post) {
+            setError(e?.error || e?.message || "Failed to load post");
+          }
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -69,8 +97,14 @@ export default function PostPage() {
     };
   }, [id]);
 
-  if (loading) return <div className="p-6 opacity-70 text-sm">Loading…</div>;
-  if (error) return <div className="p-6 text-red-500 text-sm">{error}</div>;
+  if (loading && !post) {
+    return (
+      <div className="min-h-screen py-8" style={{ backgroundColor: "var(--bg)", color: "var(--text)" }}>
+        <PostSkeleton variant="detail" />
+      </div>
+    );
+  }
+  if (error && !post) return <div className="p-6 text-red-500 text-sm">{error}</div>;
   if (!post) notFound();
 
   return <PostDetailDataView post={post!} />;
@@ -117,7 +151,7 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
     if (idx >= medias.length) setIdx(0);
   }, [medias.length]);
 
-  // reactions: always initialize from fresh server data (post.reactions)
+  // reactions: always initialize from fresh server data (post.reactions) [C60]
   const [byType, setByType] = useState<Record<ReactionType, number>>({
     Like: post.reactions?.byType?.Like ?? 0,
     Love: post.reactions?.byType?.Love ?? 0,
@@ -133,12 +167,36 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
   const [totalReacts, setTotalReacts] = useState<number>(
     post.reactions?.total ?? Object.values(byType).reduce((a, b) => a + b, 0)
   );
+
+  useEffect(() => {
+    if (post.reactions) {
+      setUserReaction((post.reactions.currentUserReaction ?? null) as any);
+      if (post.reactions.byType) setByType(post.reactions.byType);
+      if (post.reactions.total !== undefined) setTotalReacts(post.reactions.total);
+    }
+  }, [post.id, post.reactions]);
   const initialCommentCount =
     post.commentsCount ??
     (post as any).commentCount ??
     (post as any).comments ??
     0;
   const [commentCount, setCommentCount] = useState<number>(initialCommentCount);
+
+  // Sync commentCount whenever post data loads/updates
+  useEffect(() => {
+    const freshCount = post.commentsCount ?? (post as any).commentCount ?? (post as any).comments;
+    if (typeof freshCount === "number") {
+      setCommentCount(freshCount);
+    }
+  }, [post.id, post.commentsCount, (post as any).commentCount, (post as any).comments]);
+
+  const handleCommentCountChange = useCallback((updater: any) => {
+    setCommentCount((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      updateHomePostCommentCount(post.id, next);
+      return next;
+    });
+  }, [post.id]);
   const [shareCount, setShareCount] = useState<number>((post as any).shareCount ?? (post as any).shares ?? 0);
   const [shareToChatOpen, setShareToChatOpen] = useState(false);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
@@ -190,6 +248,7 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
     try {
       await postAPI.toggleReaction(post.id, type);
       writePostReaction(post.id, { byType: nextByType, currentUserReaction: nextType, total: nextTotal });
+      updateHomePostReaction(post.id, { currentUserReaction: nextType, total: nextTotal, byType: nextByType });
     } catch (err) {
       setByType(prevByType);
       setUserReaction(prev);
@@ -333,9 +392,9 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
               )}
               {(post.tags || []).length > 0 && (
                 <div className="flex flex-wrap gap-2">
-                  {post.tags.map((t) => (
+                  {post.tags.map((t, idx) => (
                     <button
-                      key={t.id}
+                      key={`${post.id}-${t.id ?? t.name}-${idx}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         router.push(`/search?q=${encodeURIComponent(t.name)}&mode=tag`);
@@ -449,7 +508,13 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
 
           {/* Right rail: comments (bật hiển thị ở mọi size để test) */}
           <aside className="block space-y-4">
-            <CommentsPanel postId={post.id} onCountChange={setCommentCount} highlightCommentId={highlightCommentId} height={postDetailHeight} />
+            <CommentsPanel
+              postId={post.id}
+              onCountChange={handleCommentCountChange}
+              commentCount={commentCount}
+              highlightCommentId={highlightCommentId}
+              height={postDetailHeight}
+            />
           </aside>
         </div>
 
@@ -596,7 +661,19 @@ const flattenFromApi = (roots: CommentTreeResponse[]): CommentResponse[] => {
   return out;
 };
 
-function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { postId: string; onCountChange?: (n: number) => void; highlightCommentId?: string | null; height?: number | null }) {
+function CommentsPanel({
+  postId,
+  onCountChange,
+  highlightCommentId,
+  height,
+  commentCount,
+}: {
+  postId: string;
+  onCountChange?: (n: any) => void;
+  highlightCommentId?: string | null;
+  height?: number | null;
+  commentCount?: number;
+}) {
   const { requireAuth, isAuthenticated, user, isAdmin } = useAuth();
   const tReport = useTranslations("ReportButton");
   const [loading, setLoading] = useState(false);
@@ -615,7 +692,6 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
   const [reportTarget, setReportTarget] = useState<{ id: string; name: string } | null>(null);
   const [reactorsDialogOpen, setReactorsDialogOpen] = useState<string | null>(null);
   const commentsPanelRef = useRef<HTMLDivElement>(null);
-  const syncedInitialCount = useRef(false);
 
   // Scroll to highlighted comment
   useEffect(() => {
@@ -643,13 +719,9 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
     }
   }, [highlightCommentId, items]);
 
-  useEffect(() => {
-    if (!syncedInitialCount.current) {
-      syncedInitialCount.current = true;
-      return;
-    }
-    onCountChange?.(items.length);
-  }, [items.length, onCountChange]);
+  const [commentPage, setCommentPage] = useState(1);
+  const [hasNextComments, setHasNextComments] = useState(false);
+  const [loadingMoreComments, setLoadingMoreComments] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -657,11 +729,13 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
       setLoading(true);
       setError(null);
       try {
-        const res = await commentAPI.getByPost(postId, 1, 200);
+        const res = await commentAPI.getByPost(postId, 1, 10);
         if (!cancelled) {
-          const flat = flattenFromApi(res.items || []);
+          const raw = res.data || res.items || [];
+          const flat = flattenFromApi(raw);
           setItems(flat);
-          onCountChange?.(Number(res.totalCount ?? flat.length));
+          setCommentPage(res.page || 1);
+          setHasNextComments(res.hasNext ?? false);
         }
       } catch (e: any) {
         if (!cancelled) setError(e?.error || e?.message || "Failed to load comments");
@@ -670,7 +744,29 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
       }
     })();
     return () => { cancelled = true; };
-  }, [postId, onCountChange]);
+  }, [postId]);
+
+  const handleLoadMoreComments = async () => {
+    if (loadingMoreComments || !hasNextComments) return;
+    setLoadingMoreComments(true);
+    try {
+      const nextPage = commentPage + 1;
+      const res = await commentAPI.getByPost(postId, nextPage, 10);
+      const raw = res.data || res.items || [];
+      const flat = flattenFromApi(raw);
+      setItems((prev) => {
+        const existingIds = new Set(prev.map((c) => getId(c)));
+        const newItems = flat.filter((c) => !existingIds.has(getId(c)));
+        return [...prev, ...newItems];
+      });
+      setCommentPage(res.page || nextPage);
+      setHasNextComments(res.hasNext ?? false);
+    } catch (e: any) {
+      console.error("Failed to load more comments:", e);
+    } finally {
+      setLoadingMoreComments(false);
+    }
+  };
 
   const byId = new Map(items.map(c => [getId(c), c] as const));
   const childrenMap = new Map<string, CommentResponse[]>();
@@ -729,6 +825,7 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
 
       const created = await commentAPI.create({ postId, content: content || "", mediaUrl });
       setItems(prev => [created, ...prev]);
+      onCountChange?.((c: number) => (typeof c === "number" ? c + 1 : 1));
       setNewComment("");
       setSelectedImage(null);
       if (fileInputRef.current) {
@@ -746,6 +843,7 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
       setPosting(true);
       const created = await commentAPI.create({ postId, content, parentCommentId: parentId });
       setItems(prev => [created, ...prev]);
+      onCountChange?.((c: number) => (typeof c === "number" ? c + 1 : 1));
       setReplyToId(null);
       setReplyText("");
     } catch (e: any) {
@@ -828,7 +926,7 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
         }
 
         const next = prev.filter(item => !toRemove.has(getId(item)));
-        onCountChange?.(next.length);
+        onCountChange?.((c: number) => (typeof c === "number" ? Math.max(0, c - toRemove.size) : next.length));
         return next;
       });
     } catch (e: any) {
@@ -845,14 +943,37 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
         height: height ? `${height}px` : undefined
       }}
     >
-      <div className="px-4 py-3" style={{ borderBottom: "1px solid var(--border)" }}>
-        <div className="text-sm font-semibold">Comments</div>
+      <div className="px-4 py-3 flex items-center justify-between" style={{ borderBottom: "1px solid var(--border)" }}>
+        <div className="text-sm font-semibold flex items-center gap-2">
+          <span>Comments</span>
+          {typeof commentCount === "number" && (
+            <span
+              className="text-xs px-2 py-0.5 rounded-full font-medium"
+              style={{ backgroundColor: "var(--bg-hover)", color: "var(--text-secondary)" }}
+            >
+              {commentCount}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 overflow-auto p-3" style={{ minHeight: 0 }}>
-        {loading && <div className="text-xs opacity-70">Loading…</div>}
-        {error && <div className="text-xs text-red-500">{error}</div>}
-        {!loading && roots.length === 0 && <div className="text-xs opacity-70">No comments.</div>}
+        {loading && (
+          <div className="space-y-4 py-2 animate-pulse">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="flex gap-3">
+                <div className="w-8 h-8 rounded-full bg-black/10 dark:bg-white/10 shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3 w-28 bg-black/10 dark:bg-white/10 rounded" />
+                  <div className="h-3 w-3/4 bg-black/10 dark:bg-white/10 rounded" />
+                  <div className="h-2 w-16 bg-black/10 dark:bg-white/10 rounded" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {error && <div className="text-xs text-red-500 py-2">{error}</div>}
+        {!loading && roots.length === 0 && <div className="text-xs opacity-70 py-2">No comments.</div>}
 
         <div className="space-y-4">
           {roots.map(root => {
@@ -927,6 +1048,21 @@ function CommentsPanel({ postId, onCountChange, highlightCommentId, height }: { 
               </div>
             );
           })}
+
+          {hasNextComments && (
+            <div className="pt-2 pb-1 flex justify-center">
+              <button
+                type="button"
+                onClick={handleLoadMoreComments}
+                disabled={loadingMoreComments}
+                className="w-full py-2 text-xs font-medium text-center rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                style={{ color: "var(--primary, #3b82f6)" }}
+              >
+                {loadingMoreComments && <i className="pi pi-spin pi-spinner text-xs" />}
+                {loadingMoreComments ? "Loading comments..." : "Load more comments"}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

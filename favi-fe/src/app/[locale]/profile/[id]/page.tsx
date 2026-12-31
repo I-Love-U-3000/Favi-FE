@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
@@ -12,7 +12,7 @@ import { Link } from "@/i18n/routing";
 import { mockUserProfile } from "@/lib/mockTest/mockUserProfile";
 import { mockPost } from "@/lib/mockTest/mockPost";
 import { mockCollection } from "@/lib/mockTest/mockCollection";
-import type { UserProfile, PhotoPost, Collection, CollectionResponse, PostResponse, SocialLink, SocialKind, ProfileResponse, ReportTarget, RepostResponse } from "@/types";
+import type { UserProfile, PhotoPost, Collection, CollectionResponse, PostResponse, SocialLink, SocialKind, ProfileResponse, ReportTarget, RepostResponse, FollowResponse } from "@/types";
 import profileAPI from "@/lib/api/profileAPI";
 import postAPI from "@/lib/api/postAPI";
 import chatAPI from "@/lib/api/chatAPI";
@@ -28,6 +28,7 @@ import { useOverlay } from "@/components/RootProvider";
 import ProfileHoverCard from "@/components/ProfileHoverCard";
 import SharedPostCard from "@/components/SharedPostCard";
 import StoryViewerDialog from "@/components/StoryViewerDialog";
+import PostSkeleton from "@/components/PostSkeleton";
 import AvatarOrStoryDialog from "@/components/AvatarOrStoryDialog";
 import storyAPI from "@/lib/api/storyAPI";
 
@@ -131,7 +132,7 @@ function ActionButtons({
       <div className="flex gap-2 items-center">
         <Button label="Edit profile" className="p-button-outlined" onClick={onEdit} />
         <Button icon="pi pi-share-alt" className="p-button-text" />
-        <MoreMenuButton />
+        <MoreMenuButton isOwner={true} />
       </div>
     );
   }
@@ -148,7 +149,7 @@ function ActionButtons({
         onClick={handleMessageClick}
       />
       <Button icon="pi pi-flag" className="p-button-text" onClick={() => setReportOpen(true)} />
-      <MoreMenuButton />
+      <MoreMenuButton isOwner={false} />
       <ReportDialog
         visible={reportOpen}
         onHide={() => setReportOpen(false)}
@@ -161,7 +162,7 @@ function ActionButtons({
   );
 }
 
-function MoreMenuButton() {
+function MoreMenuButton({ isOwner }: { isOwner?: boolean }) {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const router = useRouter();
@@ -185,10 +186,18 @@ function MoreMenuButton() {
     }
   };
 
-  const options = [
-    { key: "archive", label: "Kho lưu trữ", icon: "pi pi-box" },
-    { key: "trash", label: "Thùng rác", icon: "pi pi-trash" },
-  ];
+  const options = useMemo(() => {
+    const list: { key: string; label: string; icon: string }[] = [];
+    if (isOwner) {
+      list.push(
+        { key: "archive", label: "Kho lưu trữ", icon: "pi pi-box" },
+        { key: "trash", label: "Thùng rác", icon: "pi pi-trash" }
+      );
+    }
+    return list;
+  }, [isOwner]);
+
+  if (options.length === 0) return null;
 
   return (
     <div className="relative" ref={wrapperRef}>
@@ -212,7 +221,7 @@ function MoreMenuButton() {
   );
 }
 
-function PhotoGrid({ items }: { items: PhotoPost[] }) {
+function PhotoGrid({ items, loadingMore }: { items: PhotoPost[]; loadingMore?: boolean }) {
   const { openAddToCollectionDialog } = useOverlay();
   const [nsfwConfirmedProfilePosts, setNsfwConfirmedProfilePosts] = useState<Set<string>>(new Set());
 
@@ -270,8 +279,8 @@ function PhotoGrid({ items }: { items: PhotoPost[] }) {
                   <i className="pi pi-bookmark text-sm" />
                 </button>
                 <div className="flex gap-1">
-                  {p.tags?.slice(0, 2).map(t => (
-                    <Tag key={t} value={t} rounded className="!text-[10px]" />
+                  {p.tags?.slice(0, 2).map((t, idx) => (
+                    <Tag key={`${p.id}-${t}-${idx}`} value={t} rounded className="!text-[10px]" />
                   ))}
                 </div>
               </div>
@@ -279,6 +288,7 @@ function PhotoGrid({ items }: { items: PhotoPost[] }) {
           </Link>
         );
       })}
+      {loadingMore && <PostSkeleton variant="grid" count={4} wrap={false} />}
     </div>
   );
 }
@@ -408,33 +418,49 @@ function FollowListDialog({
   loading,
   error,
   profiles,
+  hasNext,
+  loadingMore,
+  onLoadMore,
   onHide,
+  searchQuery,
+  onSearchChange,
 }: {
   type: "followers" | "following";
   visible: boolean;
   loading: boolean;
   error: string | null;
   profiles: ProfileResponse[];
+  hasNext?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onHide: () => void;
+  searchQuery: string;
+  onSearchChange: (query: string) => void;
 }) {
   const title = type === "followers" ? "Followers" : "Following";
-  const [searchQuery, setSearchQuery] = useState("");
+  const [inputValue, setInputValue] = useState(searchQuery);
 
-  // Reset search when dialog opens/closes or type changes
+  // Sync internal input value with external searchQuery
+  useEffect(() => {
+    setInputValue(searchQuery);
+  }, [searchQuery]);
+
+  // Reset search when dialog opens/closes
   useEffect(() => {
     if (!visible) {
-      setSearchQuery("");
+      setInputValue("");
     }
   }, [visible]);
 
-  // Filter profiles based on search query
-  const filteredProfiles = profiles.filter((p) => {
-    const query = searchQuery.toLowerCase().trim();
-    if (!query) return true;
-    const displayName = (p.displayName || "").toLowerCase();
-    const username = (p.username || "").toLowerCase();
-    return displayName.includes(query) || username.includes(query);
-  });
+  // Debounced search trigger
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      if (inputValue !== searchQuery) {
+        onSearchChange(inputValue);
+      }
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [inputValue, searchQuery, onSearchChange]);
 
   return (
     <Dialog
@@ -446,32 +472,49 @@ function FollowListDialog({
       contentStyle={{ padding: "1.5rem" }}
     >
       {/* Search Input */}
-      {!loading && !error && profiles.length > 0 && (
-        <div className="mb-4">
+      <div className="mb-4 relative">
+        <span className="p-input-icon-left w-full">
+          <i className="pi pi-search" />
           <InputText
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={`Search ${type === "followers" ? "followers" : "following"}...`}
-            className="w-full"
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            placeholder={`Search ${type === "followers" ? "followers" : "following"} by username or name...`}
+            className="w-full pl-10 pr-8"
           />
-        </div>
-      )}
+        </span>
+        {inputValue && (
+          <button
+            type="button"
+            onClick={() => {
+              setInputValue("");
+              onSearchChange("");
+            }}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-xs opacity-60 hover:opacity-100 p-1"
+            title="Clear search"
+          >
+            <i className="pi pi-times" />
+          </button>
+        )}
+      </div>
 
       {loading ? (
-        <div className="py-2 text-sm opacity-70">Loading...</div>
-      ) : error ? (
-        <div className="py-2 text-sm text-red-500">{error}</div>
-      ) : profiles.length === 0 ? (
-        <div className="py-2 text-sm opacity-70">
-          {type === "followers" ? "No followers yet." : "No following accounts yet."}
+        <div className="py-8 text-center text-sm opacity-70 flex items-center justify-center gap-2">
+          <i className="pi pi-spin pi-spinner text-base" />
+          <span>Searching {type === "followers" ? "followers" : "following"}...</span>
         </div>
-      ) : filteredProfiles.length === 0 ? (
-        <div className="py-2 text-sm opacity-70">
-          No results found for "{searchQuery}"
+      ) : error ? (
+        <div className="py-4 text-sm text-red-500 text-center">{error}</div>
+      ) : profiles.length === 0 ? (
+        <div className="py-8 text-center text-sm opacity-70">
+          {searchQuery.trim()
+            ? `No accounts found matching "${searchQuery}".`
+            : type === "followers"
+            ? "No followers yet."
+            : "No following accounts yet."}
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredProfiles.map((p) => (
+          {profiles.map((p) => (
             <div
               key={p.id}
               className="rounded-xl p-3"
@@ -480,6 +523,21 @@ function FollowListDialog({
               <FollowUserRow profile={p} />
             </div>
           ))}
+
+          {hasNext && onLoadMore && (
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                onClick={onLoadMore}
+                disabled={loadingMore}
+                className="w-full py-2.5 text-sm font-medium text-center rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                style={{ color: "var(--primary, #3b82f6)" }}
+              >
+                {loadingMore && <i className="pi pi-spin pi-spinner text-xs" />}
+                <span>{loadingMore ? "Loading more..." : "Load more"}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </Dialog>
@@ -520,13 +578,28 @@ export default function ProfilePage() {
   const [followDialogVisible, setFollowDialogVisible] = useState(false);
   const [followDialogLoading, setFollowDialogLoading] = useState(false);
   const [followDialogError, setFollowDialogError] = useState<string | null>(null);
+  const [followDialogSearchQuery, setFollowDialogSearchQuery] = useState("");
   const [followersList, setFollowersList] = useState<ProfileResponse[]>([]);
   const [followingList, setFollowingList] = useState<ProfileResponse[]>([]);
+  const [followDialogPage, setFollowDialogPage] = useState(1);
+  const [followDialogHasNext, setFollowDialogHasNext] = useState(false);
+  const [followDialogLoadingMore, setFollowDialogLoadingMore] = useState(false);
   const followRequestKeyRef = useRef(0);
   const [isUserFollowing, setIsUserFollowing] = useState(false);
   const [reactorsDialogOpen, setReactorsDialogOpen] = useState(false);
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null);
   const [showAvatarPreview, setShowAvatarPreview] = useState(false);
+  const [profilePostsPage, setProfilePostsPage] = useState(1);
+  const [hasNextProfilePosts, setHasNextProfilePosts] = useState(false);
+  const [loadingMoreProfilePosts, setLoadingMoreProfilePosts] = useState(false);
+
+  const [repostsPage, setRepostsPage] = useState(1);
+  const [hasNextReposts, setHasNextReposts] = useState(false);
+  const [loadingMoreReposts, setLoadingMoreReposts] = useState(false);
+
+  const [collectionsPage, setCollectionsPage] = useState(1);
+  const [hasNextCollections, setHasNextCollections] = useState(false);
+  const [loadingMoreCollections, setLoadingMoreCollections] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -536,9 +609,10 @@ export default function ProfilePage() {
         const p = await profileAPI.getById(id);
         const norm = normalizeProfile(p);
         if (!cancelled && norm) setProfile(norm);
-        const res = await postAPI.getByProfile(id, 1, 24);
-        const postCount = typeof res.totalCount === "number" ? res.totalCount : (res.items?.length || 0);
-        const mapped: PhotoPost[] = (res.items || []).map((x: PostResponse) => ({
+        const res = await postAPI.getByProfile(id, 1, 10);
+        const postItems = res.data || res.items || [];
+        const postCount = typeof res.totalCount === "number" ? res.totalCount : postItems.length;
+        const mapped: PhotoPost[] = postItems.map((x: PostResponse) => ({
           id: x.id,
           imageUrl: x.medias?.[0]?.thumbnailUrl || x.medias?.[0]?.url || "",
           alt: x.caption ?? "",
@@ -550,7 +624,11 @@ export default function ProfilePage() {
           tags: (x.tags || []).map(t => t.name),
           isNSFW: x.isNSFW,
         }));
-        if (!cancelled) setPosts(mapped);
+        if (!cancelled) {
+          setPosts(mapped);
+          setProfilePostsPage(res.page || 1);
+          setHasNextProfilePosts(res.hasNext ?? false);
+        }
         if (!cancelled) {
           setProfile(prev => {
             if (!prev) return prev;
@@ -605,7 +683,8 @@ export default function ProfilePage() {
           // Method 3: Check feed (this user might be in the feed)
           if (!hasStories && user) {
             try {
-              const feed = await storyAPI.getFeed();
+              const feedRes = await storyAPI.getFeed(1, 50);
+              const feed = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
               console.log("Feed response:", feed);
               userStoriesInFeed = Array.isArray(feed) ?
                 feed.filter((story: any) => story.profileId === id || story.Profile?.Id === id) :
@@ -641,18 +720,27 @@ export default function ProfilePage() {
         }
 
         // Fetch user's collections
-        const collectionsRes = await collectionAPI.getByOwner(id, 1, 50);
+        const collectionsRes = await collectionAPI.getByOwner(id, 1, 10);
         const FALLBACK_COLLECTION_COVER = "https://via.placeholder.com/400x200/6366f1/ffffff?text=Collection";
-        const mappedCollections: CollectionResponse[] = (collectionsRes.items || []).map((c) => ({
+        const collData = collectionsRes.data || collectionsRes.items || [];
+        const mappedCollections: CollectionResponse[] = collData.map((c) => ({
           ...c,
           coverImageUrl: c.coverImageUrl?.trim() || FALLBACK_COLLECTION_COVER,
         }));
-        if (!cancelled) setCollections(mappedCollections as any);
+        if (!cancelled) {
+          setCollections(mappedCollections as any);
+          setCollectionsPage(collectionsRes.page || 1);
+          setHasNextCollections(collectionsRes.hasNext ?? false);
+        }
 
         // Fetch user's reposts
         try {
-          const repostsRes = await postAPI.getProfileShares(id, 1, 50);
-          if (!cancelled) setReposts(repostsRes.items || []);
+          const repostsRes = await postAPI.getProfileShares(id, 1, 10);
+          if (!cancelled) {
+            setReposts(repostsRes.data || repostsRes.items || []);
+            setRepostsPage(repostsRes.page || 1);
+            setHasNextReposts(repostsRes.hasNext ?? false);
+          }
         } catch {
           // Reposts are optional, don't fail if loading fails
           if (!cancelled) setReposts([]);
@@ -767,65 +855,186 @@ export default function ProfilePage() {
     };
   }, [previewImage]);
 
-  const openFollowDialog = async (kind: "followers" | "following") => {
+  const handleLoadMoreProfilePosts = async () => {
+    if (!id || loadingMoreProfilePosts || !hasNextProfilePosts) return;
+    setLoadingMoreProfilePosts(true);
+    try {
+      const nextPage = profilePostsPage + 1;
+      const res = await postAPI.getByProfile(id, nextPage, 10);
+      const postItems = res.data || res.items || [];
+      const mapped: PhotoPost[] = postItems.map((x: PostResponse) => ({
+        id: x.id,
+        imageUrl: x.medias?.[0]?.thumbnailUrl || x.medias?.[0]?.url || "",
+        alt: x.caption ?? "",
+        width: x.medias?.[0]?.width || 0,
+        height: x.medias?.[0]?.height || 0,
+        createdAtISO: x.createdAt,
+        likeCount: x.reactions?.total ?? 0,
+        commentCount: Number(x.commentsCount ?? x.commentsCount ?? 0) || 0,
+        tags: (x.tags || []).map(t => t.name),
+        isNSFW: x.isNSFW,
+      }));
+      setPosts((prev) => [...prev, ...mapped]);
+      setProfilePostsPage(res.page || nextPage);
+      setHasNextProfilePosts(res.hasNext ?? false);
+    } catch (e: any) {
+      console.error("Failed to load more user posts:", e);
+    } finally {
+      setLoadingMoreProfilePosts(false);
+    }
+  };
+
+  const handleLoadMoreReposts = async () => {
+    if (!id || loadingMoreReposts || !hasNextReposts) return;
+    setLoadingMoreReposts(true);
+    try {
+      const nextPage = repostsPage + 1;
+      const res = await postAPI.getProfileShares(id, nextPage, 10);
+      const newItems = res.data || res.items || [];
+      setReposts((prev) => {
+        const existingIds = new Set(prev.map((r) => r.id));
+        const filtered = newItems.filter((r) => !existingIds.has(r.id));
+        return [...prev, ...filtered];
+      });
+      setRepostsPage(res.page || nextPage);
+      setHasNextReposts(res.hasNext ?? false);
+    } catch (e: any) {
+      console.error("Failed to load more reposts:", e);
+    } finally {
+      setLoadingMoreReposts(false);
+    }
+  };
+
+  const handleLoadMoreCollections = async () => {
+    if (!id || loadingMoreCollections || !hasNextCollections) return;
+    setLoadingMoreCollections(true);
+    try {
+      const nextPage = collectionsPage + 1;
+      const res = await collectionAPI.getByOwner(id, nextPage, 10);
+      const collData = res.data || res.items || [];
+      const FALLBACK_COLLECTION_COVER = "https://via.placeholder.com/400x200/6366f1/ffffff?text=Collection";
+      const mapped: CollectionResponse[] = collData.map((c) => ({
+        ...c,
+        coverImageUrl: c.coverImageUrl?.trim() || FALLBACK_COLLECTION_COVER,
+      }));
+      setCollections((prev) => {
+        const existingIds = new Set(prev.map((c) => c.id));
+        const filtered = mapped.filter((c) => !existingIds.has(c.id));
+        return [...prev, ...filtered];
+      });
+      setCollectionsPage(res.page || nextPage);
+      setHasNextCollections(res.hasNext ?? false);
+    } catch (e: any) {
+      console.error("Failed to load more collections:", e);
+    } finally {
+      setLoadingMoreCollections(false);
+    }
+  };
+
+  const fetchFollowData = useCallback(async (
+    kind: "followers" | "following",
+    page: number,
+    query: string,
+    append: boolean
+  ) => {
     if (!profile) return;
-    setFollowDialogType(kind);
-    setFollowDialogVisible(true);
-    setFollowDialogError(null);
-    setFollowDialogLoading(true);
-    const requestKey = followRequestKeyRef.current + 1;
-    followRequestKeyRef.current = requestKey;
+    const requestKey = ++followRequestKeyRef.current;
+    if (!append) {
+      setFollowDialogLoading(true);
+      setFollowDialogError(null);
+    } else {
+      setFollowDialogLoadingMore(true);
+    }
 
     try {
+      const q = query.trim() || undefined;
       const res = kind === "followers"
-        ? await profileAPI.followers(profile.id, 0, 200)
-        : await profileAPI.followings(profile.id, 0, 200);
-      const items: any[] = Array.isArray(res) ? res : res?.items ?? [];
-      const ids = Array.from(
-        new Set(
-          items
-            .map((f) => (kind === "followers" ? f.followerId : f.followeeId))
-            .filter(Boolean)
-        )
-      ) as string[];
+        ? await profileAPI.followers(profile.id, page, 10, q)
+        : await profileAPI.followings(profile.id, page, 10, q);
 
-      const profileResults = ids.length
-        ? await Promise.allSettled(ids.map((pid) => profileAPI.getById(pid)))
-        : [];
+      const items: FollowResponse[] = res.data || res.items || (Array.isArray(res) ? res : []);
+      
+      const resolvedProfiles: ProfileResponse[] = [];
+      const missingIds: string[] = [];
+
+      for (const item of items) {
+        const targetId = (kind === "followers" ? item.followerId : item.followeeId) || "";
+        if (!targetId) continue;
+        if (item.username) {
+          resolvedProfiles.push({
+            id: targetId,
+            username: item.username,
+            displayName: item.displayName || item.username,
+            avatarUrl: item.avatarUrl || "/avatar-default.svg",
+            bio: item.bio || "",
+            isMe: !!user?.id && targetId === user.id,
+          });
+        } else {
+          missingIds.push(targetId);
+        }
+      }
+
+      if (missingIds.length > 0) {
+        const fetched = await Promise.allSettled(missingIds.map((pid) => profileAPI.getById(pid)));
+        for (const r of fetched) {
+          if (r.status === "fulfilled" && r.value) {
+            resolvedProfiles.push(r.value);
+          }
+        }
+      }
 
       if (followRequestKeyRef.current !== requestKey) return;
 
-      const resolved = profileResults
-        .filter(
-          (r): r is PromiseFulfilledResult<ProfileResponse> =>
-            r.status === "fulfilled"
-        )
-        .map((r) => r.value);
-
       if (kind === "followers") {
-        setFollowersList(resolved);
+        setFollowersList((prev) => append ? [...prev, ...resolvedProfiles] : resolvedProfiles);
       } else {
-        setFollowingList(resolved);
+        setFollowingList((prev) => append ? [...prev, ...resolvedProfiles] : resolvedProfiles);
       }
+      setFollowDialogPage(res.page || page);
+      setFollowDialogHasNext(res.hasNext ?? false);
     } catch (e: any) {
       if (followRequestKeyRef.current !== requestKey) return;
       setFollowDialogError(e?.error || e?.message || "Failed to load list");
-      if (kind === "followers") {
-        setFollowersList([]);
-      } else {
-        setFollowingList([]);
+      if (!append) {
+        if (kind === "followers") setFollowersList([]);
+        else setFollowingList([]);
+        setFollowDialogHasNext(false);
       }
     } finally {
       if (followRequestKeyRef.current === requestKey) {
         setFollowDialogLoading(false);
+        setFollowDialogLoadingMore(false);
       }
     }
+  }, [profile, user?.id]);
+
+  const openFollowDialog = (kind: "followers" | "following") => {
+    if (!profile) return;
+    setFollowDialogType(kind);
+    setFollowDialogVisible(true);
+    setFollowDialogSearchQuery("");
+    setFollowDialogPage(1);
+    fetchFollowData(kind, 1, "", false);
   };
+
+  const handleSearchFollowList = useCallback((query: string) => {
+    if (!followDialogType) return;
+    setFollowDialogSearchQuery(query);
+    setFollowDialogPage(1);
+    fetchFollowData(followDialogType, 1, query, false);
+  }, [followDialogType, fetchFollowData]);
+
+  const handleLoadMoreFollowList = useCallback(() => {
+    if (!followDialogType || followDialogLoadingMore || !followDialogHasNext) return;
+    const nextPage = followDialogPage + 1;
+    fetchFollowData(followDialogType, nextPage, followDialogSearchQuery, true);
+  }, [followDialogType, followDialogLoadingMore, followDialogHasNext, followDialogPage, followDialogSearchQuery, fetchFollowData]);
 
   const closeFollowDialog = () => {
     setFollowDialogVisible(false);
     setFollowDialogType(null);
     setFollowDialogError(null);
+    setFollowDialogSearchQuery("");
   };
 
   const [editOpen, setEditOpen] = useState(false);
@@ -985,7 +1194,21 @@ export default function ProfilePage() {
     });
   };
 
-  if (loading) return <div className="p-6 text-sm opacity-70">Loading profile…</div>;
+  if (loading) return (
+    <div className="min-h-screen">
+      <div className="w-full aspect-[16/6] bg-slate-200 dark:bg-slate-800 animate-pulse" />
+      <div className="mx-auto max-w-6xl px-6">
+        <div className="relative -mt-16 h-32 w-32 rounded-full bg-slate-300 dark:bg-slate-700 animate-pulse ring-4" style={{ borderColor: 'var(--bg)' }} />
+        <div className="mt-4 space-y-2">
+          <div className="h-6 w-48 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+          <div className="h-4 w-32 rounded bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+        </div>
+        <div className="mt-8">
+          <PostSkeleton variant="grid" count={8} />
+        </div>
+      </div>
+    </div>
+  );
   if (error) return <div className="p-6 text-sm text-red-500">{error}</div>;
   if (!profile) return <div className="p-6 text-sm opacity-70">User not found.</div>;
 
@@ -1024,9 +1247,9 @@ export default function ProfilePage() {
         </div>
 
         {/* AVATAR */}
-        <div className="absolute inset-x-0 -bottom-12">
-          <div className="mx-auto max-w-6xl px-6">
-            <div className="relative h-40 w-40 rounded-full overflow-hidden ring-4" style={{ borderColor: 'var(--bg)', backgroundColor: 'var(--bg-secondary)' }}>
+        <div className="absolute inset-x-0 -bottom-8 sm:-bottom-10 md:-bottom-12">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <div className="relative h-24 w-24 sm:h-32 sm:w-32 md:h-40 md:w-40 rounded-full overflow-hidden ring-4" style={{ borderColor: 'var(--bg)', backgroundColor: 'var(--bg-secondary)' }}>
               {avatarUrl ? (
                 <button
                   type="button"
@@ -1067,8 +1290,8 @@ export default function ProfilePage() {
       </div>
 
       {/* HEADER INFO */}
-      <div className="mx-auto max-w-6xl px-6" style={{ color: 'var(--text)' }}>
-        <div className="flex flex-col md:flex-row gap-4 justify-between pt-16">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6" style={{ color: 'var(--text)' }}>
+        <div className="flex flex-col md:flex-row gap-4 justify-between pt-10 sm:pt-14 md:pt-16">
           <div>
             <div className="text-2xl font-semibold">{primaryName}</div>
             {trimmedDisplayName && (
@@ -1134,7 +1357,22 @@ export default function ProfilePage() {
         <div className="mt-8 mb-20">
           <TabView activeIndex={activeTab} onTabChange={(e) => setActiveTab(e.index)}>
             <TabPanel header={`Posts (${posts.length})`}>
-              <PhotoGrid items={posts} />
+              <PhotoGrid items={posts} loadingMore={loadingMoreProfilePosts} />
+              {!loadingMoreProfilePosts && hasNextProfilePosts && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleLoadMoreProfilePosts}
+                    className="px-6 py-2.5 rounded-full font-medium text-sm transition-all shadow-sm hover:shadow flex items-center gap-2"
+                    style={{
+                      backgroundColor: "var(--primary, #3b82f6)",
+                      color: "white",
+                    }}
+                  >
+                    <span>Load more</span>
+                  </button>
+                </div>
+              )}
             </TabPanel>
 
             <TabPanel header={`Reposts (${reposts.length})`}>
@@ -1154,12 +1392,48 @@ export default function ProfilePage() {
                       />
                     </div>
                   ))}
+                  {loadingMoreReposts && (
+                    <div className="mt-3 space-y-4">
+                      <PostSkeleton variant="feed" count={2} wrap={false} />
+                    </div>
+                  )}
+                  {!loadingMoreReposts && hasNextReposts && (
+                    <div className="mt-6 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={handleLoadMoreReposts}
+                        className="px-6 py-2.5 rounded-full font-medium text-sm transition-all shadow-sm hover:shadow flex items-center gap-2"
+                        style={{
+                          backgroundColor: "var(--primary, #3b82f6)",
+                          color: "white",
+                        }}
+                      >
+                        <span>Load more</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </TabPanel>
 
             <TabPanel header={`Collections (${collections.length})`}>
               <CollectionsGrid items={collections} onCountClick={(id) => { setSelectedCollectionId(id); setReactorsDialogOpen(true); }} />
+              {hasNextCollections && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleLoadMoreCollections}
+                    disabled={loadingMoreCollections}
+                    className="px-6 py-2.5 rounded-full font-medium text-sm transition-all shadow-sm hover:shadow flex items-center gap-2 disabled:opacity-50"
+                    style={{
+                      backgroundColor: "var(--primary, #3b82f6)",
+                      color: "white",
+                    }}
+                  >
+                    {loadingMoreCollections ? "Loading..." : "Load more"}
+                  </button>
+                </div>
+              )}
             </TabPanel>
 
             <TabPanel header="Links">
@@ -1218,7 +1492,12 @@ export default function ProfilePage() {
           loading={followDialogLoading}
           error={followDialogError}
           profiles={followDialogProfiles}
+          hasNext={followDialogHasNext}
+          loadingMore={followDialogLoadingMore}
+          onLoadMore={handleLoadMoreFollowList}
           onHide={closeFollowDialog}
+          searchQuery={followDialogSearchQuery}
+          onSearchChange={handleSearchFollowList}
         />
         <EditProfileDialog
           open={editOpen}

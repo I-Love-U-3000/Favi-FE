@@ -3,6 +3,7 @@ import { Phone, Video } from "lucide-react";
 
 interface Recipient {
   username: string;
+  displayName?: string;
   avatar: string;
   isOnline: boolean;
   lastActiveAt?: string;
@@ -39,12 +40,22 @@ function formatLastActive(lastActiveAt?: string) {
 export default function ChatHeader({ recipient, onBack, onInfoClick, onVoiceCall, onVideoCall }: ChatHeaderProps) {
   return (
     <div
-      className="px-6 py-4 flex items-center gap-4"
+      className="px-4 md:px-6 py-3 md:py-4 flex items-center gap-3 md:gap-4"
       style={{
         background: "linear-gradient(135deg, var(--bg-secondary) 0%, var(--bg-primary) 100%)",
         borderBottom: "1px solid var(--border)",
       }}
     >
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="md:hidden p-2 -ml-1 rounded-xl text-gray-600 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-center"
+          title="Back to conversations"
+        >
+          <i className="pi pi-arrow-left text-base" />
+        </button>
+      )}
       <div className="relative flex-shrink-0">
         <div
           className="rounded-full overflow-hidden"
@@ -57,7 +68,7 @@ export default function ChatHeader({ recipient, onBack, onInfoClick, onVoiceCall
         >
           <img
             src={recipient.avatar}
-            alt={recipient.username}
+            alt={recipient.displayName || recipient.username}
             className="w-full h-full object-cover"
           />
         </div>
@@ -77,7 +88,7 @@ export default function ChatHeader({ recipient, onBack, onInfoClick, onVoiceCall
           className="font-bold text-xl truncate"
           style={{ color: "var(--text)" }}
         >
-          {recipient.username}
+          {recipient.displayName || recipient.username}
         </h2>
 
         <div className="flex items-center gap-2 mt-1">

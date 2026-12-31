@@ -21,8 +21,9 @@ export function useSignalRChat() {
 
     try {
       const data = await chatAPI.getConversations(1, 100);
+      const list = Array.isArray(data) ? data : data.items ?? data.data ?? [];
       // Sum up unreadCount from all conversations
-      const total = data.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+      const total = list.reduce((sum: number, c: any) => sum + (c.unreadCount || 0), 0);
       setUnreadCount(total);
       return total;
     } catch (error) {
@@ -66,10 +67,7 @@ export function useSignalRChat() {
         withCredentials: false,
         accessTokenFactory: () => token || "",
       })
-      .withAutomaticReconnect({
-        reconnectDelay: [0, 2000, 10000, 30000],
-        maxRetries: 5
-      })
+      .withAutomaticReconnect([0, 2000, 10000, 30000])
       .configureLogging({
         log: (logLevel, message) => {
           // Filter out expected cleanup errors to reduce console noise

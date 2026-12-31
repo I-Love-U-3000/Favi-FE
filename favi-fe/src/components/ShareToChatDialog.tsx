@@ -49,10 +49,11 @@ export default function ShareToChatDialog({
       setLoading(true);
       try {
         const data = await chatAPI.getConversations(1, 50);
-        const mapped: Conversation[] = data
-          .map((c) => {
+        const list = Array.isArray(data) ? data : data.items ?? data.data ?? [];
+        const mapped: Conversation[] = list
+          .map((c: any) => {
             const other =
-              c.members.find((m) => m.profileId !== user.id) ?? c.members[0];
+              c.members.find((m: any) => m.profileId !== user.id) ?? c.members[0];
             return {
               id: c.id,
               username: other?.username ?? "unknown",

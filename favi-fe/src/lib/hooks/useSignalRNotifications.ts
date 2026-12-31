@@ -14,14 +14,15 @@ export function useSignalRNotifications() {
   const notificationIds = useRef(new Set<string>());
 
   // Fetch notifications from API
-  const fetchNotifications = useCallback(async (page = 1, pageSize = 20) => {
+  const fetchNotifications = useCallback(async (page = 1, pageSize = 10) => {
     try {
       const data = await notificationAPI.getNotifications(page, pageSize);
-      data.items.forEach(item => notificationIds.current.add(item.id));
+      const items = data.items || data.data || [];
+      items.forEach(item => notificationIds.current.add(item.id));
       if (page === 1) {
-        setNotifications(data.items);
+        setNotifications(items);
       } else {
-        setNotifications(prev => [...prev, ...data.items.filter(item => !prev.some(n => n.id === item.id))]);
+        setNotifications(prev => [...prev, ...items.filter(item => !prev.some(n => n.id === item.id))]);
       }
       return data;
     } catch (error) {

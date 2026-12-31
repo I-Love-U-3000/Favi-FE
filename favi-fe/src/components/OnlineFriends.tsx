@@ -6,29 +6,65 @@ import { useTranslations } from "next-intl";
 import ProfileHoverCard from "./ProfileHoverCard";
 import profileAPI from "@/lib/api/profileAPI";
 import type { ProfileResponse } from "@/types";
+import { useAuth } from "@/components/AuthProvider";
+import {
+  getHomeFriendsCache,
+  updateHomeFriendsCache,
+} from "@/lib/cache/homeCache";
 
 const DEFAULT_AVATAR = "/avatar-default.svg";
 
 export default function OnlineFriends() {
   const t = useTranslations("OnlineFriends");
-  const [friends, setFriends] = useState<ProfileResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user, isAuthenticated } = useAuth();
+  const cachedFriends = getHomeFriendsCache(user?.id);
+
+  const [friends, setFriends] = useState<ProfileResponse[]>(
+    cachedFriends.isInitialized ? cachedFriends.friends : []
+  );
+  const [loading, setLoading] = useState(!cachedFriends.isInitialized);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(cachedFriends.isInitialized ? cachedFriends.page : 1);
+  const [hasNext, setHasNext] = useState(
+    cachedFriends.isInitialized ? cachedFriends.hasNext : false
+  );
   const [error, setError] = useState<string | null>(null);
-  const hasFetchedRef = useRef(false);
+  const hasFetchedRef = useRef(cachedFriends.isInitialized);
 
   const fetchOnlineFriends = async () => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+
     let cancelled = false;
 
     try {
       setLoading(true);
-      const response = await profileAPI.getOnlineFriends(3);
+      const response = await profileAPI.getOnlineFriends(15, 1, 5);
       if (!cancelled) {
-        setFriends(response || []);
+        const items = (response as any)?.data || (response as any)?.items || (Array.isArray(response) ? response : []);
+        const loadedPage = response?.page || 1;
+        const loadedHasNext = response?.hasNext ?? false;
+
+        setFriends(items);
+        setPage(loadedPage);
+        setHasNext(loadedHasNext);
         hasFetchedRef.current = true;
+
+        updateHomeFriendsCache({
+          friends: items,
+          page: loadedPage,
+          hasNext: loadedHasNext,
+          isInitialized: true,
+          userId: user?.id,
+        });
       }
     } catch (e: any) {
       if (!cancelled) {
-        console.error("Error fetching online friends:", e);
+        if (e?.status !== 401) {
+          console.warn("Failed to load online friends:", e?.error || e?.message || e);
+        }
         setError(e?.error || e?.message || "Failed to load online friends");
       }
     } finally {
@@ -40,14 +76,51 @@ export default function OnlineFriends() {
     };
   };
 
+  const handleLoadMore = async () => {
+    if (!isAuthenticated || loadingMore || !hasNext) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const response = await profileAPI.getOnlineFriends(15, nextPage, 5);
+      const newItems = (response as any)?.data || (response as any)?.items || (Array.isArray(response) ? response : []);
+      const updatedFriends = [...friends];
+      const existingIds = new Set(updatedFriends.map(f => f.id));
+      for (const item of newItems) {
+        if (!existingIds.has(item.id)) {
+          updatedFriends.push(item);
+        }
+      }
+      const updatedPage = response?.page || nextPage;
+      const updatedHasNext = response?.hasNext ?? false;
+
+      setFriends(updatedFriends);
+      setPage(updatedPage);
+      setHasNext(updatedHasNext);
+
+      updateHomeFriendsCache({
+        friends: updatedFriends,
+        page: updatedPage,
+        hasNext: updatedHasNext,
+        userId: user?.id,
+      });
+    } catch (e: any) {
+      if (e?.status !== 401) {
+        console.warn("Error loading more online friends:", e);
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   useEffect(() => {
-    if (!hasFetchedRef.current) {
+    if (isAuthenticated && !cachedFriends.isInitialized && !hasFetchedRef.current) {
       fetchOnlineFriends();
     }
-  }, []);
+  }, [isAuthenticated, cachedFriends.isInitialized]);
 
   // Refetch when component becomes visible (when user navigates back)
   useEffect(() => {
+    if (!isAuthenticated) return;
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && hasFetchedRef.current) {
         fetchOnlineFriends();
@@ -56,16 +129,19 @@ export default function OnlineFriends() {
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, []);
+  }, [isAuthenticated]);
 
   // Also refetch periodically (every 1 minute) to update online status
   useEffect(() => {
+    if (!isAuthenticated) return;
     const interval = setInterval(() => {
       fetchOnlineFriends();
     }, 1 * 60 * 1000); // 1 minute
 
     return () => clearInterval(interval);
-  }, []);
+  }, [isAuthenticated]);
+
+  if (!isAuthenticated) return null;
 
   if (loading && !hasFetchedRef.current) {
     return (
@@ -135,6 +211,30 @@ export default function OnlineFriends() {
           friends.map((friend) => (
             <FriendItem key={friend.id} friend={friend} />
           ))
+        )}
+
+        {hasNext && (
+          <div className="pt-2 flex justify-center">
+            <button
+              type="button"
+              onClick={handleLoadMore}
+              disabled={loadingMore}
+              className="w-full py-2 px-4 rounded-xl font-medium text-xs transition-all shadow-sm hover:shadow flex items-center justify-center gap-2 disabled:opacity-50"
+              style={{
+                backgroundColor: "var(--primary, #3b82f6)",
+                color: "white",
+              }}
+            >
+              {loadingMore ? (
+                <>
+                  <i className="pi pi-spin pi-spinner text-xs" />
+                  <span>Loading...</span>
+                </>
+              ) : (
+                <span>Load more</span>
+              )}
+            </button>
+          </div>
         )}
       </div>
     </div>

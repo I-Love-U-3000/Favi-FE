@@ -42,12 +42,16 @@ export type ProfileResponse = {
   bio?: string | null;
   avatarUrl?: string | null;
   coverUrl?: string | null;
-  createdAt: string; // ISO
-  lastActiveAt: string; // ISO
-  privacyLevel: PrivacyLevel;
-  followPrivacyLevel: PrivacyLevel;
+  createdAt?: string; // ISO
+  lastActiveAt?: string; // ISO
+  privacyLevel?: PrivacyLevel;
+  followPrivacyLevel?: PrivacyLevel;
   followersCount?: number | null;
   followingCount?: number | null;
+  mutualFriendsCount?: number | null;
+  recommendationReason?: string | null;
+  isMe?: boolean;
+  version?: number;
 };
 
 export type UserProfile = {
@@ -208,6 +212,9 @@ export type PostResponse = {
   reason?: FeedReasonDto | null;
   id: string; // Guid
   authorProfileId: string; // Guid
+  authorUsername?: string | null;
+  authorDisplayName?: string | null;
+  authorAvatarUrl?: string | null;
   caption?: string | null;
   createdAt: string; // ISO
   updatedAt: string; // ISO
@@ -218,6 +225,18 @@ export type PostResponse = {
   commentsCount: number;
   location?: LocationDto | null;
   isNSFW?: boolean;
+  version?: number;
+};
+
+export type PaginationResult<T> = {
+  data: T[];
+  page: number;
+  size: number;
+  hasPrevious: boolean;
+  hasNext: boolean;
+  items?: T[];
+  pageSize?: number;
+  totalCount?: number;
 };
 
 export type PagedResult<T> = {
@@ -225,6 +244,10 @@ export type PagedResult<T> = {
   page: number;
   pageSize: number;
   totalCount: number;
+  data?: T[];
+  size?: number;
+  hasPrevious?: boolean;
+  hasNext?: boolean;
 };
 
 export type CreateCommentRequest = {
@@ -325,6 +348,10 @@ export type FollowResponse = {
   followerId: string;
   followeeId: string;
   createdAt: string;
+  username?: string | null;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+  bio?: string | null;
 };
 
 // Search types

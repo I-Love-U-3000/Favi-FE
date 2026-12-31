@@ -8,9 +8,17 @@ import { useRouter, Link } from "@/i18n/routing";
 import postAPI from "@/lib/api/postAPI";
 import type { PostResponse, ReactionType, ReportTarget } from "@/types";
 import ProfileHoverCard from "@/components/ProfileHoverCard";
+import { readCachedProfile } from "@/lib/profileCache";
 import { readPostReaction, writePostReaction } from "@/lib/postCache";
+import {
+  getHomeFeedCache,
+  updateHomeFeedCache,
+  saveHomeScroll,
+  removeHomePost,
+  updateHomePostReaction,
+} from "@/lib/cache/homeCache";
 import { useTranslations } from "next-intl";
-import { PagedResult } from "@/types";
+import { PagedResult, PaginationResult } from "@/types";
 import { useOverlay } from "@/components/RootProvider";
 import TrendingCollections from "@/components/TrendingCollections";
 import ShareToChatDialog from "@/components/ShareToChatDialog";
@@ -20,6 +28,7 @@ import StoryFeedStrip from "@/components/StoryFeedStrip";
 import PostReactorsDialog from "@/components/PostReactorsDialog";
 import OnlineFriends from "@/components/OnlineFriends";
 import FeedReasonChip from "@/components/FeedReasonChip";
+import PostSkeleton from "@/components/PostSkeleton";
 
 type PrivacyKind = "Public" | "Followers" | "Private";
 
@@ -42,33 +51,187 @@ export default function HomePage() {
   const { isAuthenticated, user } = useAuth();
   const me = useProfile(user?.id);
   const t = useTranslations("HomePage");
-  const [view, setView] = useState<"list" | "grid">("list");
   const router = useRouter();
   const { openAddToCollectionDialog } = useOverlay();
-  const [loading, setLoading] = useState(false);
+
+  // Read existing cached feed
+  const cachedFeed = getHomeFeedCache(user?.id);
+
+  const [view, setView] = useState<"list" | "grid">(
+    cachedFeed.isInitialized ? cachedFeed.view : "list"
+  );
+  const [loading, setLoading] = useState(!cachedFeed.isInitialized);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(cachedFeed.isInitialized ? cachedFeed.page : 1);
+  const [hasNext, setHasNext] = useState(
+    cachedFeed.isInitialized ? cachedFeed.hasNext : false
+  );
   const [error, setError] = useState<string | null>(null);
-  const [posts, setPosts] = useState<PostResponse[]>([]);
-  const [nsfwConfirmedGridPosts, setNsfwConfirmedGridPosts] = useState<Set<string>>(new Set());
+  const [posts, setPosts] = useState<PostResponse[]>(() => {
+    const initialPosts = cachedFeed.isInitialized ? cachedFeed.posts : [];
+    return initialPosts.map((p) => {
+      const c = readPostReaction(p.id);
+      if (c && typeof c.total === "number") {
+        return {
+          ...p,
+          reactions: {
+            ...p.reactions,
+            total: c.total,
+            byType: c.byType ?? p.reactions?.byType,
+            currentUserReaction: c.currentUserReaction ?? p.reactions?.currentUserReaction,
+          },
+        };
+      }
+      return p;
+    });
+  });
+  const [nsfwConfirmedGridPosts, setNsfwConfirmedGridPosts] = useState<Set<string>>(
+    cachedFeed.isInitialized ? cachedFeed.nsfwConfirmedGridPosts : new Set()
+  );
+
+  // Track whether we are in the middle of restoring scroll or unmounting
+  const isRestoringScrollRef = useRef(cachedFeed.isInitialized && cachedFeed.scrollY > 0);
+  const isNavigatingAwayRef = useRef(false);
+
+  // Temporary minHeight to prevent the browser from clamping window.scrollTo
+  const [restorationMinHeight, setRestorationMinHeight] = useState<number | undefined>(
+    cachedFeed.isInitialized && cachedFeed.scrollY > 0
+      ? cachedFeed.scrollY + 1200
+      : undefined
+  );
+
+  // Set manual scroll restoration so browser doesn't randomly jump to 0 on back/forward
+  useEffect(() => {
+    if (typeof window !== "undefined" && "scrollRestoration" in window.history) {
+      window.history.scrollRestoration = "manual";
+    }
+  }, []);
+
+  // Restore scroll position after mount if returning to cached page
+  useEffect(() => {
+    if (!cachedFeed.isInitialized || cachedFeed.scrollY <= 0) {
+      isRestoringScrollRef.current = false;
+      return;
+    }
+
+    const targetY = cachedFeed.scrollY;
+    isRestoringScrollRef.current = true;
+
+    // Immediate attempt
+    window.scrollTo({ top: targetY, behavior: "instant" });
+
+    // Cancel restoration if user starts scrolling or interacting
+    const cancelRestoration = () => {
+      isRestoringScrollRef.current = false;
+      setRestorationMinHeight(undefined);
+    };
+
+    window.addEventListener("wheel", cancelRestoration, { passive: true, once: true });
+    window.addEventListener("touchstart", cancelRestoration, { passive: true, once: true });
+    window.addEventListener("keydown", cancelRestoration, { passive: true, once: true });
+
+    let attempts = 0;
+    const interval = setInterval(() => {
+      attempts++;
+      if (!isRestoringScrollRef.current) {
+        clearInterval(interval);
+        return;
+      }
+
+      window.scrollTo({ top: targetY, behavior: "instant" });
+
+      if (Math.abs(window.scrollY - targetY) < 15 || attempts >= 20) {
+        clearInterval(interval);
+        setTimeout(() => {
+          isRestoringScrollRef.current = false;
+          setRestorationMinHeight(undefined);
+        }, 150);
+      }
+    }, 40);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("wheel", cancelRestoration);
+      window.removeEventListener("touchstart", cancelRestoration);
+      window.removeEventListener("keydown", cancelRestoration);
+    };
+  }, [cachedFeed.isInitialized, cachedFeed.scrollY]);
+
+  // Continuously record scroll position
+  useEffect(() => {
+    let ticking = false;
+    const onScroll = () => {
+      if (isRestoringScrollRef.current || isNavigatingAwayRef.current) {
+        return;
+      }
+      if (!ticking) {
+        window.requestAnimationFrame(() => {
+          if (!isRestoringScrollRef.current && !isNavigatingAwayRef.current) {
+            saveHomeScroll(window.scrollY);
+          }
+          ticking = false;
+        });
+        ticking = true;
+      }
+    };
+    const handleNavClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("a") || target?.closest("[data-navigate]") || target?.closest("button")) {
+        isNavigatingAwayRef.current = true;
+        if (window.scrollY > 0) {
+          saveHomeScroll(window.scrollY);
+        }
+      }
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("click", handleNavClick, { capture: true });
+    return () => {
+      // Mark navigating away so unmount scroll collapse doesn't overwrite saved scroll with 0
+      isNavigatingAwayRef.current = true;
+      window.removeEventListener("scroll", onScroll);
+      document.removeEventListener("click", handleNavClick, { capture: true });
+    };
+  }, []);
 
   useEffect(() => {
+    // If already initialized in memory, do NOT re-fetch! The page is static unless reloaded.
+    if (cachedFeed.isInitialized) {
+      return;
+    }
+
     let cancelled = false;
 
     const load = async () => {
       setLoading(true);
       setError(null);
       try {
-        let res: PagedResult<PostResponse>;
+        let res: any;
 
         if (isAuthenticated) {
           // personal feed
-          res = await postAPI.getFeed(1, 24);
+          res = await postAPI.getFeed(1, 10);
         } else {
           // guest feed
-          res = await postAPI.getGuestFeed(1, 24);
+          res = await postAPI.getGuestFeed(1, 10);
         }
 
         if (!cancelled) {
-          setPosts(res.items || []);
+          const loadedPosts = res.data || res.items || [];
+          const loadedPage = res.page || 1;
+          const loadedHasNext = res.hasNext ?? false;
+
+          setPosts(loadedPosts);
+          setPage(loadedPage);
+          setHasNext(loadedHasNext);
+
+          updateHomeFeedCache({
+            posts: loadedPosts,
+            page: loadedPage,
+            hasNext: loadedHasNext,
+            isInitialized: true,
+            userId: user?.id,
+          });
         }
       } catch (e: any) {
         if (!cancelled) {
@@ -83,16 +246,96 @@ export default function HomePage() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, t]);
+  }, [isAuthenticated, t, cachedFeed.isInitialized, user?.id]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasNext) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const res = isAuthenticated
+        ? await postAPI.getFeed(nextPage, 10)
+        : await postAPI.getGuestFeed(nextPage, 10);
+      const newItems = res.data || res.items || [];
+      const existingIds = new Set(posts.map((p) => p.id));
+      const uniqueNewItems = newItems.filter((p: PostResponse) => !existingIds.has(p.id));
+      const updatedPosts = [...posts, ...uniqueNewItems];
+      const updatedPage = res.page || nextPage;
+      const updatedHasNext = res.hasNext ?? false;
+
+      setPosts(updatedPosts);
+      setPage(updatedPage);
+      setHasNext(updatedHasNext);
+
+      updateHomeFeedCache({
+        posts: updatedPosts,
+        page: updatedPage,
+        hasNext: updatedHasNext,
+        userId: user?.id,
+      });
+    } catch (e: any) {
+      console.error("Failed to load more feed posts:", e);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const handleSetView = (nextView: "list" | "grid") => {
+    setView(nextView);
+    updateHomeFeedCache({ view: nextView, userId: user?.id });
+  };
+
+  const handleNsfwConfirm = (postId: string) => {
+    setNsfwConfirmedGridPosts((prev) => {
+      const next = new Set(prev).add(postId);
+      updateHomeFeedCache({ nsfwConfirmedGridPosts: next, userId: user?.id });
+      return next;
+    });
+  };
+
+  const handlePostDeletedOrArchived = (postId: string) => {
+    setPosts((prev) => {
+      const updated = prev.filter((p) => p.id !== postId);
+      updateHomeFeedCache({ posts: updated, userId: user?.id });
+      return updated;
+    });
+    removeHomePost(postId);
+  };
+
+  const handleReactionChange = (postId: string, newReactions: any) => {
+    setPosts((prev) => {
+      const updated = prev.map((p) =>
+        p.id === postId
+          ? {
+              ...p,
+              reactions: {
+                ...p.reactions,
+                ...newReactions,
+              },
+            }
+          : p
+      );
+      updateHomeFeedCache({ posts: updated, userId: user?.id });
+      return updated;
+    });
+    updateHomePostReaction(postId, newReactions);
+  };
 
   const gridPosts = useMemo(() => posts.filter(p => (p.medias || []).length > 0), [posts]);
 
   // ====== UI ======
   return (
-    <div className="flex min-h-screen" style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}>
+    <div
+      className="flex min-h-screen"
+      style={{
+        backgroundColor: 'var(--bg)',
+        color: 'var(--text)',
+        minHeight: restorationMinHeight ? `${restorationMinHeight}px` : undefined,
+      }}
+    >
       {/* Nội dung */}
-      <main className="flex-1 p-6 ">
-        <div className="mx-auto max-w-7xl grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-6">
+      <main className="flex-1 p-3 sm:p-4 md:p-6 min-w-0">
+        <div className="mx-auto max-w-7xl grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 md:gap-6">
           {/* Cột trái (ẩn mock) */}
           <aside className="hidden lg:block" style={{ display: 'none' }} />
 
@@ -101,28 +344,41 @@ export default function HomePage() {
             {/* Stories Strip */}
             <StoryFeedStrip />
 
+            {/* Feed controls - displayed above feed and loading skeletons */}
+            <div className="mt-6 flex items-center justify-between">
+              <div className="text-sm opacity-70">{t("FeedTitle")}</div>
+              <div className="inline-flex rounded-full p-1 bg-black/5">
+                <button onClick={() => handleSetView("list")} className={`px-3 py-1.5 text-xs rounded-full ${view === "list" ? "bg-white shadow ring-1 ring-black/10 text-gray-900" : "opacity-70 hover:opacity-100"}`}>{t("ViewList")}</button>
+                <button onClick={() => handleSetView("grid")} className={`px-3 py-1.5 text-xs rounded-full ${view === "grid" ? "bg-white shadow ring-1 ring-black/10 text-gray-900" : "opacity-70 hover:opacity-100"}`}>{t("ViewGrid")}</button>
+              </div>
+            </div>
+
             {/* Feed from database */}
             {loading && (
-              <div className="mt-6 text-sm opacity-70">{t("LoadingPosts")}</div>
+              <div className="mt-6">
+                <PostSkeleton
+                  variant={view === "list" ? "feed" : "grid"}
+                  count={view === "list" ? 3 : 8}
+                />
+              </div>
             )}
             {error && (
               <div className="mt-6 text-sm text-red-500">{error}</div>
             )}
 
-            {/* Feed controls */}
-            <div className="mt-6 flex items-center justify-between">
-              <div className="text-sm opacity-70">{t("FeedTitle")}</div>
-              <div className="inline-flex rounded-full p-1 bg-black/5">
-                <button onClick={() => setView("list")} className={`px-3 py-1.5 text-xs rounded-full ${view === "list" ? "bg-white shadow ring-1 ring-black/10 text-gray-900" : "opacity-70 hover:opacity-100"}`}>{t("ViewList")}</button>
-                <button onClick={() => setView("grid")} className={`px-3 py-1.5 text-xs rounded-full ${view === "grid" ? "bg-white shadow ring-1 ring-black/10 text-gray-900" : "opacity-70 hover:opacity-100"}`}>{t("ViewGrid")}</button>
-              </div>
-            </div>
-
             {view === "list" ? (
               <div className="mt-4 space-y-6">
                 {posts.map((p) => (
-                  <PostListItem key={p.id} post={p} />
+                  <PostListItem
+                    key={p.id}
+                    post={p}
+                    onDeleted={() => handlePostDeletedOrArchived(p.id)}
+                    onReactionChange={handleReactionChange}
+                  />
                 ))}
+                {loadingMore && (
+                  <PostSkeleton variant="feed" count={2} wrap={false} />
+                )}
                 {!loading && posts.length === 0 && (
                   <div className="mt-8 text-center text-sm opacity-70">{t("EmptyFeed")}</div>
                 )}
@@ -146,7 +402,7 @@ export default function HomePage() {
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            setNsfwConfirmedGridPosts(prev => new Set(prev).add(p.id));
+                            handleNsfwConfirm(p.id);
                           }}
                           className="px-3 py-1.5 bg-black/70 hover:bg-black/80 text-white text-xs rounded-lg backdrop-blur-sm transition-colors"
                         >
@@ -172,8 +428,31 @@ export default function HomePage() {
                     </div>
                   </Link>
                 ))}
+                {loadingMore && (
+                  <PostSkeleton variant="grid" count={4} wrap={false} />
+                )}
               </div>
             )}
+
+            {!loadingMore && hasNext && (
+              <div className="mt-8 flex justify-center">
+                <button
+                  type="button"
+                  onClick={handleLoadMore}
+                  className="px-6 py-2.5 rounded-full font-medium text-sm transition-all shadow-sm hover:shadow flex items-center gap-2"
+                  style={{
+                    backgroundColor: "var(--primary, #3b82f6)",
+                    color: "white",
+                  }}
+                >
+                  <span>Load more</span>
+                </button>
+              </div>
+            )}
+            {/* Mobile / Tablet Trending Collections Section */}
+            <div className="block xl:hidden mt-10 pt-6 border-t border-white/10 dark:border-white/5">
+              <TrendingCollections />
+            </div>
           </section>
 
           {/* Cột phải (Online Friends + Trending Collections) - Sticky scrollable panel */}
@@ -189,7 +468,15 @@ export default function HomePage() {
   );
 }
 
-function PostListItem({ post }: { post: PostResponse }) {
+function PostListItem({
+  post,
+  onDeleted,
+  onReactionChange,
+}: {
+  post: PostResponse;
+  onDeleted?: () => void;
+  onReactionChange?: (postId: string, newReactions: any) => void;
+}) {
   const { requireAuth, user, isAdmin } = useAuth();
   const router = useRouter();
   const t = useTranslations("HomePage");
@@ -202,12 +489,15 @@ function PostListItem({ post }: { post: PostResponse }) {
   };
 
   const author = useProfile(post.authorProfileId, { authorLookup: true });
-  const avatar = author.profile?.avatarUrl || "/avatar-default.svg";
+  const cachedProfile = post.authorProfileId ? readCachedProfile(post.authorProfileId) : null;
+  const avatar = post.authorAvatarUrl || author.profile?.avatarUrl || cachedProfile?.avatarUrl || "/avatar-default.svg";
   const display =
-    author.profile?.displayName ||
-    author.profile?.username ||
+    post.authorDisplayName ||
+    post.authorUsername ||
+    cachedProfile?.displayName ||
+    cachedProfile?.username ||
     t("FallbackDisplayName");
-  const username = author.profile?.username;
+  const username = post.authorUsername || cachedProfile?.username;
   const fallbackUsername = t("FallbackUsername");
 
   const medias = post.medias || [];
@@ -219,23 +509,30 @@ function PostListItem({ post }: { post: PostResponse }) {
   }, [medias.length]);
 
   const time = new Date(post.createdAt).toLocaleString();
-  const tags = (post.tags || []).map((t) => t.name);
+  const tags = Array.from(
+    new Set((post.tags || []).map((t) => t?.name?.trim()).filter(Boolean) as string[])
+  );
 
   const cached = readPostReaction(post.id);
-  const [byType, setByType] = useState<Record<ReactionType, number>>(
-    cached?.byType ?? {
-      Like: post.reactions?.byType?.Like ?? 0,
-      Love: post.reactions?.byType?.Love ?? 0,
-      Haha: post.reactions?.byType?.Haha ?? 0,
-      Wow: post.reactions?.byType?.Wow ?? 0,
-      Sad: post.reactions?.byType?.Sad ?? 0,
-      Angry: post.reactions?.byType?.Angry ?? 0,
-    }
-  );
+  const [byType, setByType] = useState<Record<ReactionType, number>>(() => {
+    if (cached?.byType) return cached.byType;
+    if (post.reactions?.byType) return post.reactions.byType;
+    return {
+      Like: 0,
+      Love: 0,
+      Haha: 0,
+      Wow: 0,
+      Sad: 0,
+      Angry: 0,
+    };
+  });
 
-  const [userReaction, setUserReaction] = useState<ReactionType | null>(
-    (cached?.currentUserReaction ?? post.reactions?.currentUserReaction ?? null) as any
-  );
+  const [userReaction, setUserReaction] = useState<ReactionType | null>(() => {
+    if (cached && typeof cached.currentUserReaction !== "undefined") {
+      return cached.currentUserReaction;
+    }
+    return (post.reactions?.currentUserReaction ?? null) as any;
+  });
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const hoverTimer = useRef<number | null>(null);
@@ -251,10 +548,33 @@ function PostListItem({ post }: { post: PostResponse }) {
     hoverTimer.current = window.setTimeout(() => setPickerOpen(false), ms) as unknown as number;
   };
 
-  // Use post.reactions.total as authoritative source, fall back to summing byType
-  const [totalReacts, setTotalReacts] = useState<number>(
-    cached?.total ?? post.reactions?.total ?? Object.values(byType).reduce((a, b) => a + b, 0)
-  );
+  const [totalReacts, setTotalReacts] = useState<number>(() => {
+    if (typeof cached?.total === "number") return cached.total;
+    if (typeof post.reactions?.total === "number") return post.reactions.total;
+    const initialByType = cached?.byType ?? post.reactions?.byType ?? {};
+    return Object.values(initialByType).reduce((a, b) => a + Number(b || 0), 0);
+  });
+
+  useEffect(() => {
+    const latest = readPostReaction(post.id);
+    if (latest && typeof latest.total === "number") {
+      setTotalReacts(latest.total);
+      if (latest.byType) setByType(latest.byType);
+      if (typeof latest.currentUserReaction !== "undefined") {
+        setUserReaction(latest.currentUserReaction);
+      }
+    } else {
+      if (typeof post.reactions?.total === "number") {
+        setTotalReacts(post.reactions.total);
+      }
+      if (post.reactions?.byType) {
+        setByType(post.reactions.byType);
+      }
+      if (typeof post.reactions?.currentUserReaction !== "undefined") {
+        setUserReaction(post.reactions.currentUserReaction as any);
+      }
+    }
+  }, [post.reactions, post.id]);
 
   const [shareOpen, setShareOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -314,36 +634,56 @@ function PostListItem({ post }: { post: PostResponse }) {
     if (!requireAuth()) return;
     try {
       const prev = userReaction;
+      const nextUserReaction = prev === type ? null : type;
 
-      setByType((prevCounts) => {
-        const next = { ...prevCounts };
-        if (prev && next[prev] > 0) next[prev] -= 1;
-        if (prev !== type) next[type] = (next[type] || 0) + 1;
-        return next;
+      let diff = 0;
+      if (prev && !nextUserReaction) diff = -1;
+      else if (!prev && nextUserReaction) diff = 1;
+      else if (prev && nextUserReaction && prev !== nextUserReaction) diff = 0;
+
+      const newTotal = Math.max(0, totalReacts + diff);
+      setTotalReacts(newTotal);
+
+      const nextByType = { ...byType };
+      if (prev && nextByType[prev] > 0) nextByType[prev] -= 1;
+      if (nextUserReaction) nextByType[nextUserReaction] = (nextByType[nextUserReaction] || 0) + 1;
+      setByType(nextByType);
+
+      setUserReaction(nextUserReaction);
+
+      // Save to localStorage immediately with correct values
+      writePostReaction(post.id, {
+        byType: nextByType,
+        currentUserReaction: nextUserReaction,
+        total: newTotal,
       });
 
-      setUserReaction(prev === type ? null : type);
-
-      // Update total reacts count
-      setTotalReacts((prevTotal) => {
-        let next = prevTotal;
-        if (prev) next = Math.max(0, next - 1);
-        if (prev !== type) next = next + 1;
-        return next;
+      onReactionChange?.(post.id, {
+        byType: nextByType,
+        currentUserReaction: nextUserReaction,
+        total: newTotal,
       });
 
       const res = await postAPI.toggleReaction(post.id, type);
-      if (res && res.removed) setUserReaction(null);
+      if (res && res.removed) {
+        setUserReaction(null);
+      }
 
       const snapshot = { ...byType } as Record<ReactionType, number>;
       if (prev && snapshot[prev] > 0) snapshot[prev] -= 1;
       if (prev !== type) snapshot[type] = (snapshot[type] || 0) + 1;
 
+      const nextCurrent = res && res.removed ? null : (prev === type ? null : type);
       const nextTotal = totalReacts + (prev === type ? -1 : (prev ? 0 : 1));
 
       writePostReaction(post.id, {
         byType: snapshot,
-        currentUserReaction: prev === type ? null : type,
+        currentUserReaction: nextCurrent,
+        total: nextTotal,
+      });
+      onReactionChange?.(post.id, {
+        byType: snapshot,
+        currentUserReaction: nextCurrent,
         total: nextTotal,
       });
     } catch {
@@ -361,10 +701,13 @@ function PostListItem({ post }: { post: PostResponse }) {
       if (c?.byType) setByType(c.byType as any);
       if (typeof c?.currentUserReaction !== "undefined")
         setUserReaction(c.currentUserReaction ?? null);
+      if (typeof c?.total === "number")
+        setTotalReacts(c.total);
+      if (c) onReactionChange?.(post.id, c);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [post.id]);
+  }, [post.id, onReactionChange]);
 
   const canDelete = isAdmin || (post.authorProfileId && user?.id === post.authorProfileId);
 
@@ -394,27 +737,38 @@ function PostListItem({ post }: { post: PostResponse }) {
             <div className="flex items-start gap-3 min-w-0">
               <ProfileHoverCard
                 user={{
-                  id: author.profile?.id || post.authorProfileId,
+                  id: cachedProfile?.id || post.authorProfileId,
                   username: username || fallbackUsername,
                   name: display,
                   avatarUrl: avatar,
-                  bio: author.profile?.bio || undefined,
-                  followersCount: author.profile?.stats?.followers,
-                  followingCount: author.profile?.stats?.following,
+                  bio: cachedProfile?.bio || undefined,
+                  followersCount: cachedProfile?.stats?.followers,
+                  followingCount: cachedProfile?.stats?.following,
                 }}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={avatar}
                   alt={username || display}
-                  className="w-10 h-10 rounded-full border border-white/20 dark:border-white/10 cursor-pointer shrink-0"
-                  onClick={(e) => e.stopPropagation()}
+                  className="w-10 h-10 rounded-full border border-white/20 dark:border-white/10 cursor-pointer shrink-0 hover:opacity-80 transition-opacity"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const authorId = cachedProfile?.id || post.authorProfileId;
+                    if (authorId) router.push(`/profile/${authorId}`);
+                  }}
                 />
               </ProfileHoverCard>
 
-              <div className="min-w-0">
+              <div
+                className="min-w-0 cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const authorId = cachedProfile?.id || post.authorProfileId;
+                  if (authorId) router.push(`/profile/${authorId}`);
+                }}
+              >
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="text-sm md:text-[15px] font-semibold truncate">
+                  <div className="text-sm md:text-[15px] font-semibold truncate hover:underline">
                     {display}
                   </div>
                   {username && (
@@ -456,8 +810,14 @@ function PostListItem({ post }: { post: PostResponse }) {
                 <PostMenuDialog
                   postId={post.id}
                   onEdit={() => router.push(`/posts/${post.id}/edit`)}
-                  onDeleted={() => router.refresh()}
-                  onArchived={() => router.refresh()}
+                  onDeleted={() => {
+                    onDeleted?.();
+                    router.refresh();
+                  }}
+                  onArchived={() => {
+                    onDeleted?.();
+                    router.refresh();
+                  }}
                 />
               </div>
             )}
@@ -565,9 +925,9 @@ function PostListItem({ post }: { post: PostResponse }) {
               {/* Tags (if any) */}
               {tags.length > 0 && (
                 <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
-                  {tags.map((tag) => (
+                  {tags.map((tag, idx) => (
                     <button
-                      key={tag}
+                      key={`${post.id}-tag-${tag}-${idx}`}
                       onClick={(e) => handleTagClick(tag, e)}
                       className="px-3 py-1.5 text-xs font-medium rounded-full transition
                         bg-black/10 dark:bg-white/5 hover:bg-black/20 dark:hover:bg-white/10
@@ -654,7 +1014,7 @@ function PostListItem({ post }: { post: PostResponse }) {
             </div>
 
             {/* Right: icons row */}
-            <div className="flex items-center gap-3 text-sm opacity-90">
+            <div className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm opacity-90">
               <button
                 className="inline-flex items-center gap-1 hover:opacity-100 transition"
                 title={t("CommentsLabel")}

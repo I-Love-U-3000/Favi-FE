@@ -3,6 +3,7 @@
 import { useRouter } from "@/i18n/routing";
 import type { PostResponse } from "@/types";
 import { useState } from "react";
+import { saveHomeScroll } from "@/lib/cache/homeCache";
 
 type PrivacyKind = "Public" | "Followers" | "Private";
 
@@ -24,6 +25,9 @@ export default function PostCard({ post }: { post: PostResponse }) {
 
   const handleTagClick = (tagName: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (typeof window !== "undefined") {
+      saveHomeScroll(window.scrollY);
+    }
     router.push(`/search?q=${encodeURIComponent(tagName)}&mode=tag`);
   };
   const medias = post.medias || [];
@@ -35,9 +39,17 @@ export default function PostCard({ post }: { post: PostResponse }) {
 
   return (
     <div
-      className="rounded-xl overflow-hidden cursor-pointer transition-all hover:scale-[1.02]"
-      style={{ backgroundColor: 'var(--bg-secondary)' }}
-      onClick={() => router.push(`/posts/${post.id}`)}
+      className="rounded-xl overflow-hidden cursor-pointer transition-all hover:scale-[1.02] border hover:shadow-md"
+      style={{
+        backgroundColor: 'var(--bg-secondary)',
+        borderColor: 'var(--border)',
+      }}
+      onClick={() => {
+        if (typeof window !== "undefined") {
+          saveHomeScroll(window.scrollY);
+        }
+        router.push(`/posts/${post.id}`);
+      }}
     >
       {/* Media preview */}
       {medias.length > 0 && medias[0]?.url ? (
@@ -115,13 +127,13 @@ export default function PostCard({ post }: { post: PostResponse }) {
         {/* Tags */}
         {post.tags && post.tags.length > 0 && (
           <div className="flex flex-wrap gap-1 mb-2">
-            {post.tags.slice(0, 3).map((tag) => (
+            {post.tags.slice(0, 3).map((tag, idx) => (
               <span
-                key={tag.id}
-                className="text-xs px-2 py-1 rounded-full cursor-pointer hover:opacity-80 transition-opacity"
+                key={`${post.id}-tag-${tag.id ?? tag.name}-${idx}`}
+                className="text-xs px-2.5 py-0.5 font-medium rounded-full cursor-pointer hover:opacity-80 transition-opacity"
                 style={{
-                  backgroundColor: "var(--accent)",
-                  color: "var(--text)",
+                  backgroundColor: "var(--primary-subtle)",
+                  color: "var(--primary)",
                 }}
                 onClick={(e) => handleTagClick(tag.name, e)}
               >

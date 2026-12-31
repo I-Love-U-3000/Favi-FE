@@ -55,12 +55,20 @@ async function handleResponse<T>(res: Response, method: string, url: string, pro
     };
     
     const unavailableProfile = profileLookup && (res.status === 404 || res.status === 403);
-    if (!unavailableProfile) console.error(`[API Error] ${method} ${url} failed with status ${res.status}:`, {
-      code: thrownError.code,
-      message: thrownError.message,
-      details: thrownError.details,
-      rawResponse: data
-    });
+    if (unavailableProfile || res.status === 404) {
+      console.debug(`[API ${res.status}] ${method} ${url} (Resource not found or private)`);
+    } else {
+      console.error(`[API Error] ${method} ${url} failed with status ${res.status}:`, {
+        code: thrownError.code,
+        message: thrownError.message,
+        details: thrownError.details,
+        rawResponse: data
+      });
+    }
+
+    if (res.status === 409 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("favi-concurrency-conflict", { detail: thrownError }));
+    }
 
     throw thrownError;
   }
@@ -84,7 +92,12 @@ async function tryRefreshAndRetry<T>(
   });
 
   if (!refreshRes.ok) {
-    console.error(`[API Auth Error] Token refresh request failed with status ${refreshRes.status}`);
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("refresh_token");
+      window.dispatchEvent(new Event("auth-token-expired"));
+    }
+    console.warn(`[API Auth] Session expired or refresh token invalid (${refreshRes.status}). Cleared tokens.`);
     throw { status: 401, message: "Refresh token expired" };
   }
 
@@ -106,6 +119,23 @@ async function tryRefreshAndRetry<T>(
   return handleResponse<T>(retryRes, init.method || "GET", url, profileLookup);
 }
 
+const DEFAULT_MAX_RETRIES = 3;
+const MAX_RETRY_INTERVAL_MS = 15000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Calculates progressive retry delay:
+ * - Retry 1: 0ms (immediate)
+ * - Retry 2: 5000ms (5 seconds after Retry 1)
+ * - Retry 3: 10000ms (10 seconds after Retry 2)
+ * - Subsequent retries: capped at 15000ms (15 seconds max)
+ */
+export function calculateRetryDelay(retryCount: number): number {
+  if (retryCount <= 1) return 0;
+  return Math.min((retryCount - 1) * 5000, MAX_RETRY_INTERVAL_MS);
+}
+
 const baseUrl = process.env.NEXT_PUBLIC_API_URL;
 
 function getAuthHeaders(): Record<string, string> {
@@ -120,7 +150,8 @@ async function request<T>(
   auth = true,
   customBaseUrl?: string,
   customHeaders?: HeadersInit,
-  profileLookup = false
+  profileLookup = false,
+  maxRetries = DEFAULT_MAX_RETRIES
 ): Promise<ApiResponse<T>> {
   const base = customBaseUrl || baseUrl;
   if (!base && !path.startsWith("http")) throw new Error("Missing API URL");
@@ -131,14 +162,19 @@ async function request<T>(
   const isFormData =
     typeof FormData !== "undefined" && body instanceof FormData;
 
+  const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase());
+  const idempotencyKey = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
   // KHÔNG set Content-Type nếu là FormData
   const headers = new Headers({
     ...(auth ? getAuthHeaders() : {}),
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
   });
   new Headers(customHeaders).forEach((value, name) => headers.set(name, value));
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !headers.has("Idempotency-Key")) {
-    headers.set("Idempotency-Key", crypto.randomUUID());
+  if (isMutating && !headers.has("Idempotency-Key")) {
+    headers.set("Idempotency-Key", idempotencyKey);
   }
 
   const init: RequestInit = {
@@ -152,35 +188,78 @@ async function request<T>(
         : JSON.stringify(body),
   };
 
-  let res: Response;
-  try {
-    res = await fetch(url, init);
-  } catch (e: unknown) {
-    const error = e as Error;
-    console.error(`[API Network Error] ${method} ${url} failed to connect:`, error);
-    throw { status: 0, error: error?.message || "Network error" };
-  }
+  let retryCount = 0;
 
-  if (res.status === 401 && auth) {
-    try {
-      return await tryRefreshAndRetry<T>(url, init, profileLookup);
-    } catch (err: unknown) {
-      console.warn("Token refresh failed", err);
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("access_token");
-        localStorage.removeItem("refresh_token");
+  while (true) {
+    // Keep Authorization header synchronized with latest token if updated between retries
+    if (auth) {
+      const currentAuth = getAuthHeaders();
+      if (currentAuth.Authorization) {
+        headers.set("Authorization", currentAuth.Authorization);
       }
-      throw err;
     }
-  }
 
-  return handleResponse<T>(res, method, url, profileLookup);
+    let res: Response | null = null;
+    let networkError: Error | null = null;
+
+    try {
+      res = await fetch(url, init);
+    } catch (e: unknown) {
+      networkError = e as Error;
+      console.warn(`[API Network Error] ${method} ${url} failed to connect (attempt ${retryCount + 1}):`, networkError?.message);
+    }
+
+    // 1. If network error occurred (fetch threw, status: 0)
+    if (!res) {
+      if (retryCount < maxRetries) {
+        retryCount++;
+        const delay = calculateRetryDelay(retryCount);
+        console.warn(`[API Retry] ${method} ${url} retrying attempt ${retryCount}/${maxRetries} in ${delay}ms...`);
+        if (delay > 0) await sleep(delay);
+        continue;
+      }
+
+      console.error(`[API Network Failure] ${method} ${url} failed after ${maxRetries} retries:`, networkError);
+      throw { status: 0, error: networkError?.message || "Network error" };
+    }
+
+    // 2. HTTP 401 Unauthorized: handled exclusively via tryRefreshAndRetry
+    if (res.status === 401 && auth) {
+      try {
+        return await tryRefreshAndRetry<T>(url, init, profileLookup);
+      } catch (err: unknown) {
+        console.warn("[API Auth] Token refresh failed, terminating retry:", err);
+        if (typeof window !== "undefined") {
+          localStorage.removeItem("access_token");
+          localStorage.removeItem("refresh_token");
+        }
+        throw err;
+      }
+    }
+
+    // 3. Do not retry non-transient 4xx client errors (except 429)
+    if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
+      return handleResponse<T>(res, method, url, profileLookup);
+    }
+
+    // 4. Retry on 5xx / 429 according to policy
+    if (retryCount < maxRetries) {
+      retryCount++;
+      const delay = calculateRetryDelay(retryCount);
+      console.warn(`[API Retry] ${method} ${url} failed with status ${res.status}. Retrying attempt ${retryCount}/${maxRetries} in ${delay}ms...`);
+      if (delay > 0) await sleep(delay);
+      continue;
+    }
+
+    // 5. Max retries exhausted: handle and throw standard ApiError
+    return handleResponse<T>(res, method, url, profileLookup);
+  }
 }
 
 export const fetchWrapper = {
-  get:  <T>(path: string, auth = true, customBaseUrl?: string, profileLookup = false) => request<T>("GET", path, undefined, auth, customBaseUrl, undefined, profileLookup),
-  post: <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("POST", path, body, auth, customBaseUrl, headers),
-  put:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("PUT", path, body, auth, customBaseUrl, headers),
-  patch:<T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("PATCH", path, body, auth, customBaseUrl, headers),
-  del:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit) => request<T>("DELETE", path, body, auth, customBaseUrl, headers),
+  get:  <T>(path: string, auth = true, customBaseUrl?: string, profileLookup = false, maxRetries = DEFAULT_MAX_RETRIES) => request<T>("GET", path, undefined, auth, customBaseUrl, undefined, profileLookup, maxRetries),
+  post: <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit, maxRetries = DEFAULT_MAX_RETRIES) => request<T>("POST", path, body, auth, customBaseUrl, headers, false, maxRetries),
+  put:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit, maxRetries = DEFAULT_MAX_RETRIES) => request<T>("PUT", path, body, auth, customBaseUrl, headers, false, maxRetries),
+  patch:<T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit, maxRetries = DEFAULT_MAX_RETRIES) => request<T>("PATCH", path, body, auth, customBaseUrl, headers, false, maxRetries),
+  del:  <T>(path: string, body?: RequestBody, auth = true, customBaseUrl?: string, headers?: HeadersInit, maxRetries = DEFAULT_MAX_RETRIES) => request<T>("DELETE", path, body, auth, customBaseUrl, headers, false, maxRetries),
 };
