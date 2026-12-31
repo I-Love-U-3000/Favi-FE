@@ -39,15 +39,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }
 
   return (
-    <div className="admin-layout min-h-screen bg-gray-50 dark:bg-gray-900">
+    <div className="admin-layout min-h-screen flex bg-gray-50 dark:bg-gray-900">
       <AdminSidebar />
 
-
-      <main className="min-h-screen">
-        <div className="pl-20">
-          <div className="p-6 min-h-screen">
-            {children}
-          </div>
+      <main className="flex-1 min-w-0 min-h-screen">
+        <div className="p-6 min-h-screen">
+          {children}
         </div>
       </main>
     </div>

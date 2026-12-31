@@ -420,7 +420,8 @@
     "Last90Days": "90 ngày qua",
     "CustomRange": "Tùy chọn phạm vi",
     "Refresh": "Làm mới",
-    "CheckingPermissions": "Đang kiểm tra quyền..."
+    "CheckingPermissions": "Đang kiểm tra quyền...",
+    "BackToApp": "Quay lại ứng dụng"
   },
   "SearchPage": {
     "Title": "Tìm kiếm",

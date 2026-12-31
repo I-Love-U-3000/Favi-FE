@@ -406,7 +406,8 @@
     "Last90Days": "Last 90 days",
     "CustomRange": "Custom range",
     "Refresh": "Refresh",
-    "CheckingPermissions": "Checking permissions..."
+    "CheckingPermissions": "Checking permissions...",
+    "BackToApp": "Back to app"
   },
   "ChatPage": {
     "PickAChat": "Select a conversation to start messaging.",

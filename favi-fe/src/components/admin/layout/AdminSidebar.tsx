@@ -1,12 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
-import { Link } from "@/i18n/routing";
-import { usePathname } from "next/navigation";
+import { Link, usePathname, useRouter } from "@/i18n/routing";
 import { useAuth } from "@/components/AuthProvider";
 import { Badge } from "primereact/badge";
 import { Avatar } from "primereact/avatar";
-import { useRouter } from "@/i18n/routing";
 import { useTranslations } from "next-intl";
 
 type NavItem = {
@@ -29,15 +26,9 @@ const NAV_ITEMS: NavItem[] = [
 
 export default function AdminSidebar() {
   const pathname = usePathname();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const router = useRouter();
   const t = useTranslations("AdminPanel");
-
-  // Get current locale from pathname
-  const currentLocale = useMemo(() => {
-    const segments = pathname?.split("/") || [];
-    return segments[1] || "en";
-  }, [pathname]);
 
   const itemClass = (active: boolean) =>
     `flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group
@@ -45,8 +36,8 @@ export default function AdminSidebar() {
       ? "bg-blue-600 text-white shadow-lg shadow-blue-500/30 font-bold"
       : "text-slate-100/70 hover:bg-white/10 hover:text-white"}`;
 
-  const handleLogout = () => {
-    logout();
+  const handleExitAdmin = () => {
+    router.push("/home");
   };
 
   const getLabel = (key: string) => {
@@ -117,9 +108,9 @@ export default function AdminSidebar() {
             </div>
 
             <button
-              onClick={handleLogout}
+              onClick={handleExitAdmin}
               className="w-10 h-10 rounded-2xl bg-white/5 text-white/40 hover:text-rose-400 hover:bg-rose-400/10 transition-all flex items-center justify-center border border-transparent hover:border-rose-400/20"
-              title={t("UnbanUser")}
+              title={t("BackToApp")}
             >
               <i className="pi pi-sign-out text-base" />
             </button>
