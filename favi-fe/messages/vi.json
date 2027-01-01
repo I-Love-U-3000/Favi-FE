@@ -904,7 +904,19 @@
     "RemoveConfirm": "Xóa bài viết này khỏi bộ sưu tập?",
     "RemoveFailed": "Không thể xóa bài viết khỏi bộ sưu tập",
     "LoadingMore": "Đang tải...",
-    "LoadMore": "Tải thêm bài viết"
+    "LoadMore": "Tải thêm bài viết",
+    "DeleteCollection": "Xóa",
+    "DeleteDialogTitle": "Xóa bộ sưu tập?",
+    "DeleteDialogSubtitle": "Hành động này không thể hoàn tác.",
+    "DeleteDialogMessage": "Bạn có chắc chắn muốn xóa vĩnh viễn bộ sưu tập này? Các bài viết bên trong vẫn được giữ nguyên và sẽ không bị xóa.",
+    "DeleteDialogConfirm": "Xóa bộ sưu tập",
+    "Deleting": "Đang xóa...",
+    "Cancel": "Hủy",
+    "DeleteSuccessTitle": "Đã xóa",
+    "DeleteSuccess": "Đã xóa bộ sưu tập thành công.",
+    "DeleteErrorTitle": "Xóa thất bại",
+    "DeleteFailed": "Không thể xóa bộ sưu tập. Vui lòng thử lại.",
+    "DeletePostsCount": "{count} bài viết"
   },
   "StoryDialog": {
     "Title": "Tạo tin",

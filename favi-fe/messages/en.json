@@ -904,7 +904,19 @@
     "RemoveConfirm": "Remove this post from the collection?",
     "RemoveFailed": "Failed to remove post from collection",
     "LoadingMore": "Loading...",
-    "LoadMore": "Load more posts"
+    "LoadMore": "Load more posts",
+    "DeleteCollection": "Delete",
+    "DeleteDialogTitle": "Delete Collection?",
+    "DeleteDialogSubtitle": "This action cannot be undone.",
+    "DeleteDialogMessage": "Are you sure you want to permanently delete this collection? Your posts will remain safe and will not be deleted.",
+    "DeleteDialogConfirm": "Delete Collection",
+    "Deleting": "Deleting...",
+    "Cancel": "Cancel",
+    "DeleteSuccessTitle": "Deleted",
+    "DeleteSuccess": "Collection deleted successfully.",
+    "DeleteErrorTitle": "Delete failed",
+    "DeleteFailed": "Failed to delete collection. Please try again.",
+    "DeletePostsCount": "{count, plural, =0 {No posts} =1 {1 post} other {# posts}}"
   },
   "StoryDialog": {
     "Title": "Create story",

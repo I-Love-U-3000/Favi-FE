@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useState, use } from "react";
 import { notFound } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { Link } from "@/i18n/routing";
+import { Link, useRouter } from "@/i18n/routing";
 
 import { Badge } from "primereact/badge";
 import { Button } from "primereact/button";
+import { Dialog } from "primereact/dialog";
 
 import { useAuth } from "@/components/AuthProvider";
 import { useOverlay } from "@/components/RootProvider";
@@ -75,14 +76,18 @@ export default function CollectionDetail({ params }: Props) {
   const { id } = use(params);
   const t = useTranslations("CollectionDetail");
   const locale = useLocale();
+  const router = useRouter();
   const { user } = useAuth();
-  const { openCollectionComposer, openAddToCollectionDialog } = useOverlay();
+  const { openCollectionComposer, openAddToCollectionDialog, showToast } = useOverlay();
 
   const [loading, setLoading] = useState(true);
   const [coll, setColl] = useState<CollectionResponse | null>(null);
   const [posts, setPosts] = useState<PhotoPost[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [reactorsDialogOpen, setReactorsDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -192,6 +197,36 @@ export default function CollectionDetail({ params }: Props) {
     }
   };
 
+  const handleDeleteCollection = async () => {
+    if (!coll || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await collectionAPI.delete(coll.id);
+      setDeleteDialogOpen(false);
+      showToast({
+        severity: "success",
+        summary: t("DeleteSuccessTitle"),
+        detail: t("DeleteSuccess"),
+      });
+      if (user?.id) {
+        router.replace(`/profile/${user.id}`);
+      } else {
+        router.replace("/");
+      }
+    } catch (err: any) {
+      const message = err?.error || err?.message || t("DeleteFailed");
+      setDeleteError(message);
+      showToast({
+        severity: "error",
+        summary: t("DeleteErrorTitle"),
+        detail: message,
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const cover = coll?.coverImageUrl?.trim() ? coll.coverImageUrl : FALLBACK_COVER;
 
   return (
@@ -203,13 +238,24 @@ export default function CollectionDetail({ params }: Props) {
         <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
 
         {isOwner && !loading && coll && (
-          <div className="absolute top-4 right-4">
+          <div className="absolute top-4 right-4 flex items-center gap-2">
             <Button
               label={t("EditCollection")}
               icon="pi pi-pencil"
               rounded
               onClick={() => openCollectionComposer(coll as any)}
-              className="bg-white text-black hover:bg-gray-100"
+              className="!bg-white/95 !text-gray-900 hover:!bg-white !border-0 shadow-md backdrop-blur-sm text-sm font-medium transition-all"
+            />
+            <Button
+              label={t("DeleteCollection")}
+              icon="pi pi-trash"
+              rounded
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteDialogOpen(true);
+              }}
+              aria-label={t("DeleteDialogConfirm")}
+              className="!bg-black/45 hover:!bg-red-600 !text-white !border !border-white/25 shadow-md backdrop-blur-md text-sm font-medium transition-all"
             />
           </div>
         )}
@@ -365,6 +411,98 @@ export default function CollectionDetail({ params }: Props) {
           onHide={() => setReactorsDialogOpen(false)}
           collectionId={coll.id}
         />
+      )}
+
+      {coll && (
+        <Dialog
+          visible={deleteDialogOpen}
+          onHide={() => {
+            if (!deleting) {
+              setDeleteDialogOpen(false);
+              setDeleteError(null);
+            }
+          }}
+          modal
+          closable={!deleting}
+          style={{ width: 440, maxWidth: "92vw" }}
+          className="rounded-2xl overflow-hidden shadow-2xl"
+          header={
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-500/10 text-red-500 flex items-center justify-center shrink-0">
+                <i className="pi pi-trash text-lg" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold leading-tight" style={{ color: "var(--text)" }}>
+                  {t("DeleteDialogTitle")}
+                </h3>
+                <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                  {t("DeleteDialogSubtitle")}
+                </p>
+              </div>
+            </div>
+          }
+          footer={
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                label={t("Cancel")}
+                className="p-button-text"
+                onClick={() => {
+                  setDeleteDialogOpen(false);
+                  setDeleteError(null);
+                }}
+                disabled={deleting}
+              />
+              <Button
+                label={deleting ? t("Deleting") : t("DeleteDialogConfirm")}
+                icon={deleting ? "pi pi-spin pi-spinner" : "pi pi-trash"}
+                severity="danger"
+                onClick={handleDeleteCollection}
+                disabled={deleting}
+                className="rounded-xl font-medium"
+              />
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            {deleteError && (
+              <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 text-sm flex items-center gap-2">
+                <i className="pi pi-exclamation-circle shrink-0" />
+                <span className="flex-1">{deleteError}</span>
+                <button
+                  type="button"
+                  onClick={() => setDeleteError(null)}
+                  className="opacity-70 hover:opacity-100"
+                >
+                  <i className="pi pi-times text-xs" />
+                </button>
+              </div>
+            )}
+
+            <div
+              className="flex items-center gap-3 p-2.5 rounded-xl border"
+              style={{ borderColor: "var(--border)", backgroundColor: "var(--bg)" }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={cover}
+                alt={coll.title}
+                className="w-12 h-12 rounded-lg object-cover shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold truncate" style={{ color: "var(--text)" }}>
+                  {coll.title}
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                  {t("DeletePostsCount", { count: coll.postCount })}
+                </div>
+              </div>
+            </div>
+
+            <p className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+              {t("DeleteDialogMessage")}
+            </p>
+          </div>
+        </Dialog>
       )}
     </div>
   );
