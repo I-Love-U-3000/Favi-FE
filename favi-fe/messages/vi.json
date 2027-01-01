@@ -307,7 +307,16 @@
     "edit": "Chỉnh sửa bài viết",
     "delete": "Xóa bài viết",
     "deleting": "Đang xóa...",
-    "deleteConfirm": "Bạn có chắc chắn muốn xóa bài viết này? Hành động này không thể hoàn tác."
+    "deleteHeader": "Chuyển vào thùng rác",
+    "deleteConfirm": "Bạn có chắc chắn muốn xóa bài viết này? Bài viết sẽ được chuyển vào thùng rác trong 30 ngày trước khi bị xóa vĩnh viễn.",
+    "deleteSuccess": "Đã chuyển bài viết vào thùng rác.",
+    "deleteFailed": "Không thể xóa bài viết.",
+    "cancel": "Hủy",
+    "moreOptions": "Tùy chọn khác",
+    "archiveHeader": "Lưu trữ bài viết",
+    "archiveConfirm": "Bạn có chắc chắn muốn lưu trữ bài viết này?",
+    "unarchiveHeader": "Bỏ lưu trữ bài viết",
+    "unarchiveConfirm": "Bạn có chắc chắn muốn bỏ lưu trữ bài viết này?"
   },
   "AdminPanel": {
     "Title": "Quản trị viên",

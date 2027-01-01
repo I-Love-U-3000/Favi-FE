@@ -38,11 +38,8 @@ export default function RecycleBinPage() {
       try {
         const result = await postAPI.getRecycleBin(1, 10);
         const recycledPosts = result.data || result.items || [];
-        const fullPosts = await Promise.all(
-          recycledPosts.map((post) => postAPI.getById(post.id))
-        );
 
-        setPosts(fullPosts);
+        setPosts(recycledPosts);
         setPage(1);
         setHasNext(result.hasNext ?? false);
       } catch (e: any) {
@@ -62,10 +59,7 @@ export default function RecycleBinPage() {
       const nextPage = page + 1;
       const result = await postAPI.getRecycleBin(nextPage, 10);
       const recycledPosts = result.data || result.items || [];
-      const fullPosts = await Promise.all(
-        recycledPosts.map((post) => postAPI.getById(post.id))
-      );
-      setPosts((prev) => [...prev, ...fullPosts]);
+      setPosts((prev) => [...prev, ...recycledPosts]);
       setPage(result.page || nextPage);
       setHasNext(result.hasNext ?? false);
     } catch (e: any) {

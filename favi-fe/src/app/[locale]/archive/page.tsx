@@ -56,11 +56,8 @@ export default function ArchivePage() {
       try {
         const result = await postAPI.getArchived(1, 10);
         const archivedPosts = result.data || result.items || [];
-        const fullPosts = await Promise.all(
-          archivedPosts.map((post) => postAPI.getById(post.id))
-        );
 
-        setPosts(fullPosts);
+        setPosts(archivedPosts);
         setPostPage(1);
         setHasNextPosts(result.hasNext ?? false);
 
@@ -83,10 +80,7 @@ export default function ArchivePage() {
       const nextPage = postPage + 1;
       const result = await postAPI.getArchived(nextPage, 10);
       const archivedPosts = result.data || result.items || [];
-      const fullPosts = await Promise.all(
-        archivedPosts.map((post) => postAPI.getById(post.id))
-      );
-      setPosts((prev) => [...prev, ...fullPosts]);
+      setPosts((prev) => [...prev, ...archivedPosts]);
       setPostPage(result.page || nextPage);
       setHasNextPosts(result.hasNext ?? false);
     } catch (e: any) {

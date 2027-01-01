@@ -288,7 +288,16 @@
     "edit": "Edit post",
     "delete": "Delete post",
     "deleting": "Deleting...",
-    "deleteConfirm": "Are you sure you want to delete this post? This action cannot be undone."
+    "deleteHeader": "Move to Recycle Bin",
+    "deleteConfirm": "Are you sure you want to delete this post? It will be moved to the Recycle Bin for 30 days before permanent removal.",
+    "deleteSuccess": "Post moved to Recycle Bin.",
+    "deleteFailed": "Failed to delete post.",
+    "cancel": "Cancel",
+    "moreOptions": "More options",
+    "archiveHeader": "Archive post",
+    "archiveConfirm": "Are you sure you want to archive this post?",
+    "unarchiveHeader": "Unarchive post",
+    "unarchiveConfirm": "Are you sure you want to unarchive this post?"
   },
   "Stories": {
     "Loading": "Loading...",
