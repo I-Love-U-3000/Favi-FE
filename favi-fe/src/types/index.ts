@@ -223,6 +223,7 @@ export type PostResponse = {
   tags: TagDto[];
   reactions: ReactionSummaryDto;
   commentsCount: number;
+  repostsCount?: number;
   location?: LocationDto | null;
   isNSFW?: boolean;
   version?: number;

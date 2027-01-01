@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { Button } from "primereact/button";
+import { Dialog } from "primereact/dialog";
 import { useRouter } from "@/i18n/routing";
 import storyAPI from "@/lib/api/storyAPI";
 import type { StoryResponse, StoryFeedResponse } from "@/types";
@@ -37,7 +38,7 @@ export default function StoryViewerDialog({
   const t = useTranslations("Stories");
   const router = useRouter();
   const { user } = useAuth();
-  const { showToast, confirm } = useOverlay();
+  const { showToast } = useOverlay();
 
   const [storyFeeds, setStoryFeeds] = useState<StoryFeedResponse[]>([]);
   const [currentFeedIndex, setCurrentFeedIndex] = useState(0);
@@ -48,6 +49,7 @@ export default function StoryViewerDialog({
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"archive" | "delete" | null>(null);
   const [isViewingArchived, setIsViewingArchived] = useState(false);
   const [autoPlayEnabled, setAutoPlayEnabled] = useState(true);
 
@@ -129,10 +131,26 @@ export default function StoryViewerDialog({
           }
           feed = [initialStoryFeed];
         } else if (initialProfileId) {
-          const feedRes = await storyAPI.getFeed(1, 50);
-          const allFeeds = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
-          const idx = allFeeds.findIndex((f: any) => f.profileId === initialProfileId);
-          feed = idx >= 0 ? [allFeeds[idx]] : [];
+          const profileStories = await storyAPI.getByProfile(initialProfileId);
+          const list = Array.isArray(profileStories) ? profileStories : [];
+          const now = new Date();
+          const active = list.filter((s) => !s.expiresAt || new Date(s.expiresAt) > now);
+          if (active.length > 0) {
+            const first = active[0];
+            feed = [
+              {
+                profileId: first.profileId || initialProfileId,
+                profileUsername: first.profileUsername,
+                profileAvatarUrl: first.profileAvatarUrl || null,
+                stories: active,
+              },
+            ];
+          } else {
+            const feedRes = await storyAPI.getFeed(1, 50);
+            const allFeeds = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
+            const idx = allFeeds.findIndex((f: any) => f.profileId === initialProfileId);
+            feed = idx >= 0 ? [allFeeds[idx]] : [];
+          }
         } else {
           const feedRes = await storyAPI.getFeed(1, 50);
           feed = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
@@ -161,6 +179,7 @@ export default function StoryViewerDialog({
     if (!visible) {
       setAutoPlayEnabled(true);
       setViewersDialogVisible(false);
+      setConfirmAction(null);
       setError(null);
       return;
     }
@@ -177,7 +196,7 @@ export default function StoryViewerDialog({
     document.body.style.overflow = "hidden";
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (viewersDialogVisible) return;
+      if (viewersDialogVisible || confirmAction !== null) return;
       if (e.key === "Escape") {
         onHide();
       } else if (e.key === "ArrowRight") {
@@ -195,14 +214,14 @@ export default function StoryViewerDialog({
       document.body.style.overflow = "";
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [visible, viewersDialogVisible, onHide, nextStory, prevStory]);
+  }, [visible, viewersDialogVisible, confirmAction, onHide, nextStory, prevStory]);
 
   const currentFeed = storyFeeds[currentFeedIndex];
   const currentStory = currentFeed?.stories[currentStoryIndex];
 
   // Auto-advance timer (restarts cleanly on every story change)
   useEffect(() => {
-    if (!visible || loading || viewersDialogVisible || !autoPlayEnabled || !currentStory) return;
+    if (!visible || loading || viewersDialogVisible || confirmAction !== null || !autoPlayEnabled || !currentStory) return;
     if (currentStory.isNSFW && !isStoryNSFWConfirmed(currentStory.id)) return;
 
     const timer = setTimeout(() => {
@@ -211,7 +230,7 @@ export default function StoryViewerDialog({
 
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, loading, viewersDialogVisible, autoPlayEnabled, currentFeedIndex, currentStoryIndex, currentStory?.id, nsfwConfirmedStories, nextStory]);
+  }, [visible, loading, viewersDialogVisible, confirmAction, autoPlayEnabled, currentFeedIndex, currentStoryIndex, currentStory?.id, nsfwConfirmedStories, nextStory]);
 
   // Record view when story is shown
   useEffect(() => {
@@ -247,11 +266,17 @@ export default function StoryViewerDialog({
     }
   };
 
-  const handleArchive = async () => {
+  const handleArchiveClick = () => {
+    if (!currentStory || archiving) return;
+    setConfirmAction("archive");
+  };
+
+  const performArchive = async () => {
     if (!currentStory || archiving) return;
     try {
       setArchiving(true);
       await storyAPI.archive(currentStory.id);
+      setConfirmAction(null);
       showToast({
         severity: "success",
         summary: t("SuccessTitle"),
@@ -274,6 +299,7 @@ export default function StoryViewerDialog({
     try {
       setDeleting(true);
       await storyAPI.delete(currentStory.id);
+      setConfirmAction(null);
       showToast({
         severity: "success",
         summary: t("SuccessTitle"),
@@ -293,21 +319,7 @@ export default function StoryViewerDialog({
 
   const handleDeleteClick = () => {
     if (!currentStory || deleting) return;
-    setAutoPlayEnabled(false);
-    confirm({
-      header: t("DeleteConfirmHeader"),
-      message: t("DeleteConfirmMessage"),
-      icon: "pi pi-exclamation-triangle",
-      acceptLabel: t("Delete"),
-      rejectLabel: t("Cancel"),
-      acceptClassName: "p-button-danger",
-      accept: () => {
-        void performDelete();
-      },
-      reject: () => {
-        setAutoPlayEnabled(true);
-      },
-    });
+    setConfirmAction("delete");
   };
 
   const formatTimeAgo = (dateString: string) => {
@@ -487,10 +499,10 @@ export default function StoryViewerDialog({
                   <div
                     key={isCurrent ? `${currentFeedIndex}-${currentStoryIndex}-${autoPlayEnabled}` : s.id}
                     className={`h-full bg-white rounded-full ${
-                      isCurrent && autoPlayEnabled && !viewersDialogVisible && !isBlurred ? "animate-progress" : ""
+                      isCurrent && autoPlayEnabled && !viewersDialogVisible && confirmAction === null && !isBlurred ? "animate-progress" : ""
                     }`}
                     style={{
-                      width: isPast ? "100%" : isCurrent && (!autoPlayEnabled || viewersDialogVisible) ? "50%" : "0%",
+                      width: isPast ? "100%" : isCurrent && (!autoPlayEnabled || viewersDialogVisible || confirmAction !== null) ? "50%" : "0%",
                     }}
                   />
                 </div>
@@ -532,7 +544,7 @@ export default function StoryViewerDialog({
               {isOwner && !isViewingArchived && (
                 <button
                   type="button"
-                  onClick={handleArchive}
+                  onClick={handleArchiveClick}
                   disabled={archiving}
                   className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors disabled:opacity-50"
                   title={t("ArchiveTitle")}
@@ -669,6 +681,66 @@ export default function StoryViewerDialog({
         onHide={() => setViewersDialogVisible(false)}
         storyId={currentStory.id}
       />
+
+      {/* Archive / Delete confirmation dialog */}
+      <Dialog
+        visible={confirmAction !== null}
+        onHide={() => {
+          if (!archiving && !deleting) setConfirmAction(null);
+        }}
+        modal
+        dismissableMask={!archiving && !deleting}
+        closeOnEscape={!archiving && !deleting}
+        baseZIndex={10030}
+        appendTo={typeof document !== "undefined" ? document.body : undefined}
+        style={{ width: "90vw", maxWidth: "420px" }}
+        className="rounded-2xl overflow-hidden shadow-2xl"
+        header={
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
+              style={{
+                backgroundColor: confirmAction === "delete" ? "var(--error)" : "var(--primary)",
+              }}
+            >
+              <i className={`pi ${confirmAction === "delete" ? "pi-trash" : "pi-box"} text-sm`} />
+            </div>
+            <h3 className="text-base font-semibold" style={{ color: "var(--text)" }}>
+              {confirmAction === "delete" ? t("DeleteConfirmHeader") : t("ArchiveConfirmHeader")}
+            </h3>
+          </div>
+        }
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              label={t("Cancel")}
+              className="p-button-text"
+              onClick={() => setConfirmAction(null)}
+              disabled={archiving || deleting}
+            />
+            {confirmAction === "delete" ? (
+              <Button
+                label={t("Delete")}
+                icon={deleting ? "pi pi-spin pi-spinner" : "pi pi-trash"}
+                severity="danger"
+                onClick={() => void performDelete()}
+                disabled={deleting}
+              />
+            ) : (
+              <Button
+                label={t("Archive")}
+                icon={archiving ? "pi pi-spin pi-spinner" : "pi pi-box"}
+                onClick={() => void performArchive()}
+                disabled={archiving}
+              />
+            )}
+          </div>
+        }
+      >
+        <p className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+          {confirmAction === "delete" ? t("DeleteConfirmMessage") : t("ArchiveConfirmMessage")}
+        </p>
+      </Dialog>
     </div>
   );
 }

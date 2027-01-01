@@ -12,7 +12,7 @@ import { Link } from "@/i18n/routing";
 import { mockUserProfile } from "@/lib/mockTest/mockUserProfile";
 import { mockPost } from "@/lib/mockTest/mockPost";
 import { mockCollection } from "@/lib/mockTest/mockCollection";
-import type { UserProfile, PhotoPost, Collection, CollectionResponse, PostResponse, SocialLink, SocialKind, ProfileResponse, ReportTarget, RepostResponse, FollowResponse } from "@/types";
+import type { UserProfile, PhotoPost, Collection, CollectionResponse, PostResponse, SocialLink, SocialKind, ProfileResponse, ReportTarget, RepostResponse, FollowResponse, StoryResponse, StoryFeedResponse } from "@/types";
 import profileAPI from "@/lib/api/profileAPI";
 import postAPI from "@/lib/api/postAPI";
 import chatAPI from "@/lib/api/chatAPI";
@@ -585,6 +585,7 @@ export default function ProfilePage() {
   const [collections, setCollections] = useState<CollectionResponse[]>([]);
   const [reposts, setReposts] = useState<RepostResponse[]>([]);
   const [hasActiveStories, setHasActiveStories] = useState(false);
+  const [profileStories, setProfileStories] = useState<StoryResponse[]>([]);
   const [showStoryViewer, setShowStoryViewer] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -662,66 +663,25 @@ export default function ProfilePage() {
           });
         }
 
-        // Check if user has active stories
-        let hasStories = false;
-        let storyCountRes: any = null;
-        let storiesRes: any = null;
-        let userStoriesInFeed: any[] = [];
-
+        // Fetch active stories for this profile (auth token is attached when signed in)
         try {
-          // Method 1: Use count API
-          try {
-            storyCountRes = await storyAPI.getProfileStoryCount(id);
-            const count = typeof storyCountRes === 'number' ? storyCountRes : storyCountRes?.count || 0;
-            hasStories = count > 0;
-          } catch (err) {
-            console.log("Count API failed, trying stories list API");
-          }
-
-          // Method 2: Fetch actual stories and check
-          if (!hasStories) {
-            try {
-              storiesRes = await storyAPI.getByProfile(id);
-              console.log("Stories response:", storiesRes);
-              const stories = Array.isArray(storiesRes) ? storiesRes : storiesRes || [];
-
-              // Check if we got any stories at all
-              if (stories.length > 0) {
-                // Filter out expired stories (stories last 24 hours)
-                const now = new Date();
-                const activeStories = stories.filter((story: any) => {
-                  const expiresAt = new Date(story.expiresAt || story.ExpiresAt || 0);
-                  return expiresAt > now;
-                });
-                hasStories = activeStories.length > 0;
-              }
-            } catch (err) {
-              console.log("Get stories API failed:", err);
-            }
-          }
-
-          // Method 3: Check feed (this user might be in the feed)
-          if (!hasStories && user) {
-            try {
-              const feedRes = await storyAPI.getFeed(1, 50);
-              const feed = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
-              console.log("Feed response:", feed);
-              userStoriesInFeed = Array.isArray(feed) ?
-                feed.filter((story: any) => story.profileId === id || story.Profile?.Id === id) :
-                [];
-              console.log("User stories in feed:", userStoriesInFeed.length);
-              hasStories = userStoriesInFeed.length > 0;
-            } catch (err) {
-              console.log("Feed check failed:", err);
-            }
-          }
-
+          const storiesRes = await storyAPI.getByProfile(id);
+          const list = Array.isArray(storiesRes) ? storiesRes : [];
+          const now = new Date();
+          const activeStories = list.filter((story) => {
+            if (!story.expiresAt) return true;
+            return new Date(story.expiresAt) > now;
+          });
           if (!cancelled) {
-            setHasActiveStories(hasStories);
+            setProfileStories(activeStories);
+            setHasActiveStories(activeStories.length > 0);
           }
         } catch (err) {
-          console.error("Failed to load stories:", err);
-          if (!cancelled) setHasActiveStories(false);
+          console.error("Failed to load profile stories:", err);
+          if (!cancelled) {
+            setProfileStories([]);
+            setHasActiveStories(false);
+          }
         }
 
         // Check if current user is following this profile by fetching followers
@@ -1269,40 +1229,53 @@ export default function ProfilePage() {
         {/* AVATAR */}
         <div className="absolute inset-x-0 -bottom-8 sm:-bottom-10 md:-bottom-12">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <div className="relative h-24 w-24 sm:h-32 sm:w-32 md:h-40 md:w-40 rounded-full overflow-hidden ring-4" style={{ borderColor: 'var(--bg)', backgroundColor: 'var(--bg-secondary)' }}>
-              {avatarUrl ? (
-                <button
-                  type="button"
-                  className="absolute inset-0 h-full w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 rounded-full"
-                  style={{ background: 'transparent' }}
-                  aria-label="Xem avatar"
-                  onClick={() => {
-                    if (hasActiveStories && !isOwner) {
-                      // Show dialog to choose between avatar and stories
-                      setShowAvatarPreview(true);
-                    } else {
-                      // Only show avatar preview
-                      setPreviewImage({ url: avatarUrl, alt: `${primaryName} avatar` });
-                    }
-                  }}
-                >
-                  <div className="relative h-full w-full">
-                    <img src={avatarUrl} alt={`${primaryName} avatar`} className="h-full w-full object-cover" />
-                    {hasActiveStories && (
-                      <div className="absolute top-2 right-2">
-                        <StoryIndicator hasStories={true} />
-                      </div>
-                    )}
-                    {/* Debug indicator - always show during development */}
-                    {showDebug && (
-                      <div className="absolute top-2 left-2 bg-black/50 text-white text-xs px-2 py-1 rounded">
-                        Stories: {hasActiveStories ? 'YES' : 'NO'}
-                      </div>
-                    )}
+            <div
+              className={`relative h-24 w-24 sm:h-32 sm:w-32 md:h-40 md:w-40 rounded-full p-[3px] shadow-lg ${
+                hasActiveStories
+                  ? "bg-gradient-to-tr from-sky-400 via-violet-400 to-amber-400"
+                  : ""
+              }`}
+              style={!hasActiveStories ? { backgroundColor: 'var(--bg)' } : undefined}
+            >
+              <div
+                className="relative h-full w-full rounded-full overflow-hidden p-[3px]"
+                style={{ backgroundColor: 'var(--bg)' }}
+              >
+                {avatarUrl ? (
+                  <button
+                    type="button"
+                    className="relative h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 rounded-full overflow-hidden group"
+                    style={{ background: 'transparent' }}
+                    aria-label={hasActiveStories ? `${primaryName} avatar or stories` : `${primaryName} avatar`}
+                    onClick={() => {
+                      if (hasActiveStories) {
+                        setShowAvatarPreview(true);
+                      } else {
+                        setPreviewImage({ url: avatarUrl, alt: `${primaryName} avatar` });
+                      }
+                    }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={avatarUrl}
+                      alt={`${primaryName} avatar`}
+                      className="h-full w-full rounded-full object-cover group-hover:scale-105 transition-transform duration-200"
+                    />
+                  </button>
+                ) : (
+                  <div className="h-full w-full rounded-full grid place-items-center text-sm opacity-60" style={{ backgroundColor: 'var(--bg-secondary)' }}>
+                    No avatar
                   </div>
-                </button>
-              ) : (
-                <div className="h-full w-full grid place-items-center text-sm opacity-60">No avatar</div>
+                )}
+              </div>
+              {hasActiveStories && (
+                <span
+                  className="pointer-events-none absolute top-1 right-1 flex h-4 w-4"
+                  aria-hidden="true"
+                >
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-4 w-4 bg-sky-500 border-2" style={{ borderColor: 'var(--bg)' }} />
+                </span>
               )}
             </div>
           </div>
@@ -1599,6 +1572,29 @@ export default function ProfilePage() {
         visible={showStoryViewer}
         onHide={() => setShowStoryViewer(false)}
         initialProfileId={profile?.id}
+        initialStoryFeed={
+          profile?.id && profileStories.length > 0
+            ? ({
+                profileId: profile.id,
+                profileUsername: profile.username || primaryName,
+                profileAvatarUrl: profile.avatarUrl || null,
+                stories: profileStories,
+              } satisfies StoryFeedResponse)
+            : undefined
+        }
+        onStoriesViewed={() => {
+          if (!profile?.id) return;
+          storyAPI
+            .getByProfile(profile.id)
+            .then((storiesRes) => {
+              const list = Array.isArray(storiesRes) ? storiesRes : [];
+              const now = new Date();
+              const active = list.filter((s) => !s.expiresAt || new Date(s.expiresAt) > now);
+              setProfileStories(active);
+              setHasActiveStories(active.length > 0);
+            })
+            .catch(() => {});
+        }}
       />
     </div>
   );

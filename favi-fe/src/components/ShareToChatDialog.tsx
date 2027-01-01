@@ -20,7 +20,7 @@ interface Conversation {
 type ShareToChatDialogProps = {
   visible: boolean;
   postId: string;
-  onShared: () => void;
+  onShared: (repostsCount?: number) => void;
   onClose: () => void;
 };
 
@@ -95,7 +95,6 @@ export default function ShareToChatDialog({
         postId,
       });
 
-      onShared();
       onClose();
     } catch (e: any) {
       alert(e?.error || e?.message || "Failed to share post");
@@ -112,8 +111,8 @@ export default function ShareToChatDialog({
 
     setSharingToProfile(true);
     try {
-      await postAPI.sharePost(postId, { caption: profileCaption || null });
-      onShared();
+      const res = await postAPI.sharePost(postId, { caption: profileCaption || null });
+      onShared(typeof res?.repostsCount === "number" ? res.repostsCount : undefined);
       onClose();
     } catch (e: any) {
       alert(e?.error || e?.message || "Failed to share post to profile");
@@ -126,7 +125,6 @@ export default function ShareToChatDialog({
     const postLink = `${window.location.origin}/posts/${postId}`;
     navigator.clipboard?.writeText(postLink);
     alert("Link copied to clipboard!");
-    onShared();
     onClose();
   };
 

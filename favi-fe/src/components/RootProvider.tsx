@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useContext, useRef, useState, useCallback } from "react";
+import { PrimeReactProvider } from "primereact/api";
 import { Toast } from "primereact/toast";
 import { ConfirmDialog, confirmDialog } from "primereact/confirmdialog";
 import { ConfirmPopup, confirmPopup } from "primereact/confirmpopup";
@@ -74,7 +75,8 @@ export const RootProvider = ({ children }: { children: React.ReactNode }) => {
   const closeNotificationDialog = useCallback(() => setNotificationDialogOpen(false), []);
 
   return (
-    <OverlayContext.Provider
+    <PrimeReactProvider>
+      <OverlayContext.Provider
       value={{
         toastRef,
         showToast,
@@ -93,8 +95,8 @@ export const RootProvider = ({ children }: { children: React.ReactNode }) => {
       }}
     >
       {/* Global overlays */}
-      <Toast ref={toastRef} />
-      <ConfirmDialog />
+      <Toast ref={toastRef} baseZIndex={10050} />
+      <ConfirmDialog baseZIndex={10040} />
       <ConfirmPopup />
       <Tooltip target=".has-tooltip" />
 
@@ -124,7 +126,8 @@ export const RootProvider = ({ children }: { children: React.ReactNode }) => {
 
       {/* Global Notification Dialog */}
       <NotificationDialog visible={notificationDialogOpen} onHide={closeNotificationDialog} />
-    </OverlayContext.Provider>
+      </OverlayContext.Provider>
+    </PrimeReactProvider>
   );
 };
 

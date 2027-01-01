@@ -35,9 +35,6 @@ export default function AvatarOrStoryDialog({
         <h3 className="text-base font-semibold truncate" style={{ color: "var(--text)" }}>
           {t("AvatarOrStoryTitle")}
         </h3>
-        <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
-          {t("AvatarOrStorySubtitle", { name: profileName })}
-        </p>
       </div>
     </div>
   );
@@ -74,9 +71,6 @@ export default function AvatarOrStoryDialog({
             <div className="text-sm font-semibold" style={{ color: "var(--text)" }}>
               {t("ViewAvatar")}
             </div>
-            <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
-              {t("ViewAvatarDesc")}
-            </div>
           </div>
           <i className="pi pi-chevron-right text-xs opacity-60" style={{ color: "var(--text-secondary)" }} />
         </button>
@@ -98,17 +92,11 @@ export default function AvatarOrStoryDialog({
               <div className="text-sm font-semibold" style={{ color: "var(--text)" }}>
                 {t("ViewStories")}
               </div>
-              <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                {t("ViewStoriesDesc")}
-              </div>
             </div>
             <i className="pi pi-chevron-right text-xs" style={{ color: "var(--primary)" }} />
           </button>
         )}
 
-        <p className="text-center text-xs pt-1" style={{ color: "var(--text-secondary)" }}>
-          {hasStories ? t("StoriesAvailableHint") : t("NoActiveStoriesHint")}
-        </p>
       </div>
     </Dialog>
   );

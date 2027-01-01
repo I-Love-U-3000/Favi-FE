@@ -345,7 +345,9 @@
     "ViewStories": "View stories",
     "ViewStoriesDesc": "Watch active 24-hour stories",
     "StoriesAvailableHint": "Stories are available for 24 hours after posting.",
-    "NoActiveStoriesHint": "No active stories to view at the moment."
+    "NoActiveStoriesHint": "No active stories to view at the moment.",
+    "ArchiveConfirmHeader": "Archive story?",
+    "ArchiveConfirmMessage": "This story will be moved to your archive and hidden from your active stories."
   },
   "AdminPanel": {
     "Title": "Admin Panel",
@@ -688,7 +690,21 @@
     "ValidationImageOnly": "Please select image files only.",
     "SuccessTitle": "Success",
     "ErrorTitle": "Error",
-    "AuthRequired": "Please sign in to create a post."
+    "AuthRequired": "Please sign in to create a post.",
+    "EditSubtitle": "Update your post details and photos",
+    "Loading": "Loading...",
+    "LoadFailed": "Failed to load post",
+    "InvalidPostId": "Invalid post ID",
+    "Close": "Close",
+    "Save": "Save",
+    "SaveChanges": "Save changes",
+    "Saving": "Saving...",
+    "Done": "Done",
+    "NoPhotosYet": "No photos yet",
+    "ManagePhotos": "Manage photos ({count})",
+    "ExistingBadge": "Existing",
+    "ValidationEditEmpty": "A post needs a caption, a tag, or at least one photo.",
+    "UpdateError": "Failed to update post"
   },
   "EditProfileDialog": {
     "Title": "Edit Profile",

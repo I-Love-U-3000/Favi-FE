@@ -344,7 +344,9 @@
     "ViewStories": "Xem tin",
     "ViewStoriesDesc": "Xem các tin đang hoạt động trong 24 giờ",
     "StoriesAvailableHint": "Tin sẽ hiển thị trong 24 giờ sau khi đăng.",
-    "NoActiveStoriesHint": "Hiện không có tin nào đang hoạt động."
+    "NoActiveStoriesHint": "Hiện không có tin nào đang hoạt động.",
+    "ArchiveConfirmHeader": "Lưu trữ tin này?",
+    "ArchiveConfirmMessage": "Tin này sẽ được chuyển vào kho lưu trữ và ẩn khỏi danh sách tin đang hoạt động."
   },
   "PostMenu": {
     "edit": "Chỉnh sửa bài viết",
@@ -688,7 +690,21 @@
     "ValidationImageOnly": "Vui lòng chỉ chọn tệp hình ảnh.",
     "SuccessTitle": "Thành công",
     "ErrorTitle": "Lỗi",
-    "AuthRequired": "Vui lòng đăng nhập để tạo bài viết."
+    "AuthRequired": "Vui lòng đăng nhập để tạo bài viết.",
+    "EditSubtitle": "Cập nhật nội dung và ảnh của bài viết",
+    "Loading": "Đang tải...",
+    "LoadFailed": "Không thể tải bài viết",
+    "InvalidPostId": "ID bài viết không hợp lệ",
+    "Close": "Đóng",
+    "Save": "Lưu",
+    "SaveChanges": "Lưu thay đổi",
+    "Saving": "Đang lưu...",
+    "Done": "Hoàn tất",
+    "NoPhotosYet": "Chưa có ảnh nào",
+    "ManagePhotos": "Quản lý ảnh ({count})",
+    "ExistingBadge": "Cũ",
+    "ValidationEditEmpty": "Bài viết cần có chú thích, thẻ hoặc ít nhất 1 ảnh.",
+    "UpdateError": "Không thể cập nhật bài viết"
   },
   "EditProfileDialog": {
     "Title": "Chỉnh sửa hồ sơ",

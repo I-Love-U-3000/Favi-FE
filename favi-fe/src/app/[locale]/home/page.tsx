@@ -611,7 +611,11 @@ function PostListItem({
     (post as any).privacyLevel ?? (post as any).privacy
   );
 
-  const shareCount = (post as any).shareCount ?? (post as any).shares ?? 0;
+  const [shareCount, setShareCount] = useState<number>(post.repostsCount ?? 0);
+
+  useEffect(() => {
+    setShareCount(post.repostsCount ?? 0);
+  }, [post.id, post.repostsCount]);
 
   const [imageViewerOpen, setImageViewerOpen] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
@@ -1063,7 +1067,9 @@ function PostListItem({
             <ShareToChatDialog
               visible={shareOpen}
               postId={post.id}
-              onShared={() => { }}
+              onShared={(count) => {
+                setShareCount((c) => (typeof count === "number" ? count : c + 1));
+              }}
               onClose={() => setShareOpen(false)}
             />
 

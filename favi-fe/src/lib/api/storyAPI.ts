@@ -53,13 +53,13 @@ export const storyAPI = {
   },
 
   getById: (id: string) =>
-    fetchWrapper.get<StoryResponse>(`/stories/${id}`, false),
+    fetchWrapper.get<StoryResponse>(`/stories/${id}`, true),
 
   getByProfile: (profileId: string) =>
-    fetchWrapper.get<StoryResponse[]>(`/stories/profile/${profileId}`, false),
+    fetchWrapper.get<StoryResponse[]>(`/stories/profile/${profileId}`, true),
 
   getProfileStoryCount: (profileId: string) =>
-    fetchWrapper.get<{ count: number }>(`/stories/profile/${profileId}/count`, false),
+    fetchWrapper.get<{ count: number }>(`/stories/profile/${profileId}/count`, true),
 
   getFeed: async (page = 1, size = 10, pageSize?: number) => {
     const actualSize = pageSize || size;

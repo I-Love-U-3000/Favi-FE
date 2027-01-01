@@ -197,7 +197,11 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
       return next;
     });
   }, [post.id]);
-  const [shareCount, setShareCount] = useState<number>((post as any).shareCount ?? (post as any).shares ?? 0);
+  const [shareCount, setShareCount] = useState<number>(post.repostsCount ?? 0);
+
+  useEffect(() => {
+    setShareCount(post.repostsCount ?? 0);
+  }, [post.id, post.repostsCount]);
   const [shareToChatOpen, setShareToChatOpen] = useState(false);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [reactorsDialogOpen, setReactorsDialogOpen] = useState(false);
@@ -587,8 +591,8 @@ function PostDetailDataView({ post }: { post: PostResponse }) {
       <ShareToChatDialog
         visible={shareToChatOpen}
         postId={post.id}
-        onShared={() => {
-          setShareCount((c) => c + 1);
+        onShared={(count) => {
+          setShareCount((c) => (typeof count === "number" ? count : c + 1));
         }}
         onClose={() => setShareToChatOpen(false)}
       />
