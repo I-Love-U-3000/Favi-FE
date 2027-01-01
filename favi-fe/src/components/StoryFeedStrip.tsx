@@ -13,6 +13,27 @@ import {
   type StoryItem,
 } from "@/lib/cache/homeCache";
 
+const STORIES_PAGE_SIZE = 8;
+
+function mapFeedToStoryItems(feed: StoryFeedResponse[]): StoryItem[] {
+  return feed.map((item) => ({
+    profileId: item.profileId,
+    username: item.profileUsername,
+    avatarUrl: item.profileAvatarUrl,
+    stories: item.stories,
+    hasViewed: item.stories.every((s) => s.hasViewed),
+  }));
+}
+
+function dedupeByProfileId<T extends { profileId: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (seen.has(item.profileId)) return false;
+    seen.add(item.profileId);
+    return true;
+  });
+}
+
 export default function StoryFeedStrip() {
   const { isAuthenticated, user } = useAuth();
   const t = useTranslations("Stories");
@@ -48,17 +69,11 @@ export default function StoryFeedStrip() {
       setLoading(true);
       setError(null);
       try {
-        const res = await storyAPI.getFeed(1, 8);
-        const feed = res.data || res.items || [];
+        const res = await storyAPI.getFeed(1, STORIES_PAGE_SIZE);
+        const feed = dedupeByProfileId(res.data || res.items || []);
 
         if (!cancelled) {
-          const storyItems: StoryItem[] = feed.map((item) => ({
-            profileId: item.profileId,
-            username: item.profileUsername,
-            avatarUrl: item.profileAvatarUrl,
-            stories: item.stories,
-            hasViewed: item.stories.every((s) => s.hasViewed),
-          }));
+          const storyItems = mapFeedToStoryItems(feed);
           const loadedPage = res.page || 1;
           const loadedHasNext = res.hasNext ?? false;
 
@@ -96,17 +111,11 @@ export default function StoryFeedStrip() {
     setLoadingMore(true);
     try {
       const nextPage = page + 1;
-      const res = await storyAPI.getFeed(nextPage, 8);
+      const res = await storyAPI.getFeed(nextPage, STORIES_PAGE_SIZE);
       const newFeed = res.data || res.items || [];
-      const newItems: StoryItem[] = newFeed.map((item) => ({
-        profileId: item.profileId,
-        username: item.profileUsername,
-        avatarUrl: item.profileAvatarUrl,
-        stories: item.stories,
-        hasViewed: item.stories.every((s) => s.hasViewed),
-      }));
-      const updatedStories = [...stories, ...newItems];
-      const updatedFeeds = [...storyFeeds, ...newFeed];
+      const newItems = mapFeedToStoryItems(newFeed);
+      const updatedStories = dedupeByProfileId([...stories, ...newItems]);
+      const updatedFeeds = dedupeByProfileId([...storyFeeds, ...newFeed]);
       const updatedPage = res.page || nextPage;
       const updatedHasNext = res.hasNext ?? false;
 
@@ -178,19 +187,23 @@ export default function StoryFeedStrip() {
             // Trigger a refresh by setting loading and clearing stories
             setLoading(true);
             setStories([]);
-            storyAPI.getFeed(1, 8).then((res) => {
-              const feed = res.data || res.items || [];
-              const storyItems: StoryItem[] = feed.map((item) => ({
-                profileId: item.profileId,
-                username: item.profileUsername,
-                avatarUrl: item.profileAvatarUrl,
-                stories: item.stories,
-                hasViewed: item.stories.every((s) => s.hasViewed),
-              }));
+            storyAPI.getFeed(1, STORIES_PAGE_SIZE).then((res) => {
+              const feed = dedupeByProfileId(res.data || res.items || []);
+              const storyItems = mapFeedToStoryItems(feed);
+              const loadedPage = res.page || 1;
+              const loadedHasNext = res.hasNext ?? false;
               setStories(storyItems);
               setStoryFeeds(feed);
-              setPage(res.page || 1);
-              setHasNext(res.hasNext ?? false);
+              setPage(loadedPage);
+              setHasNext(loadedHasNext);
+              updateHomeStoriesCache({
+                stories: storyItems,
+                storyFeeds: feed,
+                page: loadedPage,
+                hasNext: loadedHasNext,
+                isInitialized: true,
+                userId: user?.id,
+              });
             }).catch(console.error).finally(() => setLoading(false));
           }}
         />
@@ -263,18 +276,21 @@ export default function StoryFeedStrip() {
         initialProfileId={selectedProfileId}
         initialStoryFeed={selectedStoryFeed || undefined}
         onStoriesViewed={() => {
-          // Refresh stories to update hasViewed state
-          storyAPI.getFeed().then((feed) => {
-            const items = Array.isArray(feed) ? feed : (feed as any)?.data ?? (feed as any)?.items ?? [];
-            const storyItems: StoryItem[] = items.map((item: any) => ({
-              profileId: item.profileId,
-              username: item.profileUsername,
-              avatarUrl: item.profileAvatarUrl,
-              stories: item.stories,
-              hasViewed: item.stories.every((s: any) => s.hasViewed),
-            }));
+          // Refresh loaded stories to update hasViewed state without breaking pagination
+          const refreshSize = Math.max(1, page) * STORIES_PAGE_SIZE;
+          storyAPI.getFeed(1, refreshSize).then((res) => {
+            const items = dedupeByProfileId(res.data || res.items || []);
+            const storyItems = mapFeedToStoryItems(items);
+            const updatedHasNext = res.hasNext ?? hasNext;
             setStories(storyItems);
             setStoryFeeds(items);
+            setHasNext(updatedHasNext);
+            updateHomeStoriesCache({
+              stories: storyItems,
+              storyFeeds: items,
+              hasNext: updatedHasNext,
+              userId: user?.id,
+            });
           }).catch(console.error);
         }}
       />
