@@ -141,6 +141,7 @@ export default function ChatPage() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const chatListContainerRef = useRef<HTMLDivElement>(null);
   const isRestoringMessagesScrollRef = useRef(false);
+  const fetchedMissingConvIdRef = useRef<string | null>(null);
   const chatHubRef = useRef<signalR.HubConnection | null>(null);
   const [isChatHubConnected, setIsChatHubConnected] = useState(false);
 
@@ -305,12 +306,22 @@ export default function ChatPage() {
     }
   };
 
-  // Initial fetch only if not already cached
+  // Initial fetch if not cached, or refresh if navigated to a conversation not yet in cache
   useEffect(() => {
     if (!chatCache.isInitialized) {
       fetchConversations(false);
+      return;
     }
-  }, [fetchConversations, chatCache.isInitialized]);
+
+    if (
+      initialConversationId &&
+      !conversations.some((c) => c.id === initialConversationId) &&
+      fetchedMissingConvIdRef.current !== initialConversationId
+    ) {
+      fetchedMissingConvIdRef.current = initialConversationId;
+      fetchConversations(true);
+    }
+  }, [fetchConversations, chatCache.isInitialized, initialConversationId, conversations]);
 
   // Periodically refresh conversations to update online status (preserve selection)
   useEffect(() => {
@@ -557,7 +568,7 @@ export default function ChatPage() {
     const conv = conversations.find((c) => c.id === selectedConversationId);
     if (!conv) return;
     loadMessages(conv);
-  }, [selectedConversationId, loadMessages, currentUserId]);
+  }, [selectedConversationId, selectedConversation?.id, loadMessages, currentUserId]);
 
   // Sync if URL search parameter changes
   useEffect(() => {
