@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/i18n/routing";
 import { Dialog } from "primereact/dialog";
 import collectionAPI from "@/lib/api/collectionAPI";
 import type { CollectionReactionResponse, ReactionType } from "@/types";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 
 interface CollectionReactorsDialogProps {
   visible: boolean;
@@ -28,6 +28,8 @@ export default function CollectionReactorsDialog({
   collectionId,
 }: CollectionReactorsDialogProps) {
   const t = useTranslations("Reactions");
+  const tTime = useTranslations("Notifications");
+  const locale = useLocale();
   const router = useRouter();
   const [reactors, setReactors] = useState<CollectionReactionResponse[]>([]);
   const [loading, setLoading] = useState(false);
@@ -91,12 +93,12 @@ export default function CollectionReactorsDialog({
     const now = new Date();
     const seconds = Math.floor((now.getTime() - date.getTime()) / 1000);
 
-    if (seconds < 60) return "just now";
-    if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-    if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-    if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`;
-    return date.toLocaleDateString();
-  }, []);
+    if (seconds < 60) return tTime("JustNow");
+    if (seconds < 3600) return tTime("MinutesAgo", { m: Math.floor(seconds / 60) });
+    if (seconds < 86400) return tTime("HoursAgo", { h: Math.floor(seconds / 3600) });
+    if (seconds < 604800) return tTime("DaysAgo", { d: Math.floor(seconds / 86400) });
+    return date.toLocaleDateString(locale === "vi" ? "vi-VN" : "en-US");
+  }, [locale, tTime]);
 
   const handleReactorClick = useCallback((reactor: CollectionReactionResponse) => {
     handleHide();
@@ -188,10 +190,10 @@ export default function CollectionReactorsDialog({
                   {loadingMore ? (
                     <span className="inline-flex items-center justify-center gap-2">
                       <i className="pi pi-spin pi-spinner text-xs" />
-                      Loading...
+                      {t("Loading")}
                     </span>
                   ) : (
-                    "Load more"
+                    t("LoadMore")
                   )}
                 </button>
               </div>

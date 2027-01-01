@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useTranslations } from "next-intl";
 import { useSignalRContext } from "@/lib/contexts/SignalRContext";
 import { NotificationItem } from "@/components/NotificationItem";
 import { useToast } from "@/hooks/use-toast";
@@ -17,6 +18,7 @@ export function NotificationsPanel() {
     deleteNotification,
   } = useSignalRContext();
 
+  const t = useTranslations("Notifications");
   const { toast } = useToast();
   const [page, setPage] = useState(1);
   const [hasNext, setHasNext] = useState(false);
@@ -37,8 +39,8 @@ export function NotificationsPanel() {
       }
     } catch (error) {
       toast({
-        title: "Error",
-        description: "Failed to load notifications",
+        title: t("ErrorTitle"),
+        description: t("LoadFailed"),
         variant: "destructive",
       });
     } finally {
@@ -58,8 +60,8 @@ export function NotificationsPanel() {
       }
     } catch (error) {
       toast({
-        title: "Error",
-        description: "Failed to load more notifications",
+        title: t("ErrorTitle"),
+        description: t("LoadMoreFailed"),
         variant: "destructive",
       });
     } finally {
@@ -72,14 +74,14 @@ export function NotificationsPanel() {
       const success = await markAllAsRead();
       if (success) {
         toast({
-          title: "Success",
-          description: "All notifications marked as read",
+          title: t("SuccessTitle"),
+          description: t("MarkAllReadSuccess"),
         });
       }
     } catch (error) {
       toast({
-        title: "Error",
-        description: "Failed to mark all as read",
+        title: t("ErrorTitle"),
+        description: t("MarkAllReadFailed"),
         variant: "destructive",
       });
     }
@@ -89,8 +91,8 @@ export function NotificationsPanel() {
     setPage(1);
     loadNotifications(1);
     toast({
-      title: "Refreshed",
-      description: "Notifications have been refreshed",
+      title: t("RefreshedTitle"),
+      description: t("RefreshedDescription"),
     });
   };
 
@@ -106,13 +108,13 @@ export function NotificationsPanel() {
         style={{ borderBottom: "1px solid var(--border)" }}
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Notifications</h2>
+          <h2 className="text-lg font-semibold">{t("Title")}</h2>
           <div className="flex items-center gap-2">
             <button
               onClick={handleRefresh}
               disabled={isLoading}
               className="p-1 rounded-md hover:bg-white/10 transition-colors disabled:opacity-50"
-              title="Refresh notifications"
+              title={t("Refresh")}
             >
               <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -121,20 +123,20 @@ export function NotificationsPanel() {
                 onClick={handleMarkAllAsRead}
                 className="text-sm text-blue-500 hover:text-blue-600 font-medium"
               >
-                Mark all as read
+                {t("MarkAllRead")}
               </button>
             )}
             <div
               className={`w-2 h-2 rounded-full ${
                 isConnected ? "bg-green-500" : "bg-red-500"
               }`}
-              title={isConnected ? "Connected" : "Disconnected"}
+              title={isConnected ? t("Connected") : t("Disconnected")}
             />
           </div>
         </div>
         {unreadCount > 0 && (
           <p className="text-sm opacity-70 mt-1">
-            {unreadCount} unread notification{unreadCount > 1 ? "s" : ""}
+            {t("UnreadBanner", { count: unreadCount })}
           </p>
         )}
       </div>
@@ -143,7 +145,7 @@ export function NotificationsPanel() {
       <div className="max-h-96 overflow-y-auto">
         {notifications.length === 0 ? (
           <div className="p-8 text-center opacity-70">
-            No notifications yet
+            {t("Empty")}
           </div>
         ) : (
           notifications.map((notification) => (
@@ -170,10 +172,10 @@ export function NotificationsPanel() {
               {loadingMore ? (
                 <>
                   <i className="pi pi-spin pi-spinner text-xs" />
-                  <span>Loading...</span>
+                  <span>{t("Loading")}</span>
                 </>
               ) : (
-                <span>Load more</span>
+                <span>{t("LoadMoreShort")}</span>
               )}
             </button>
           </div>

@@ -3,6 +3,7 @@
 
 import { Avatar } from "primereact/avatar";
 import { Badge } from "primereact/badge";
+import { useTranslations } from "next-intl";
 
 interface Recipient {
   username: string;
@@ -47,6 +48,7 @@ export default function ChatList({
   loadingMore,
   onLoadMore,
 }: ChatListProps) {
+  const t = useTranslations("ChatList");
   const getLastMessage = (conv: Conversation) => {
     // Use backend's lastMessagePreview if available (for conversations not yet loaded)
     if (conv.lastMessagePreview) {
@@ -55,10 +57,10 @@ export default function ChatList({
 
     // Fall back to messages array for currently selected conversation
     if (conv.messages.length === 0) {
-      return "No messages yet";
+      return t("NoMessagesYet");
     }
     const lastMsg = conv.messages[conv.messages.length - 1];
-    return lastMsg.text || (lastMsg.imageUrl ? "[Image]" : "[Media]");
+    return lastMsg.text || (lastMsg.imageUrl ? t("ImagePlaceholder") : t("MediaPlaceholder"));
   };
 
   const itemTemplate = (option: Conversation) => {
@@ -155,7 +157,7 @@ export default function ChatList({
             className="w-full py-2.5 text-xs font-medium text-center rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50"
             style={{ color: "var(--primary, #3b82f6)" }}
           >
-            {loadingMore ? "Loading..." : "Load more"}
+            {loadingMore ? t("Loading") : t("LoadMore")}
           </button>
         </div>
       )}

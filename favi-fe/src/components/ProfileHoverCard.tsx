@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { createPortal } from "react-dom";
 
 type UserLite = {
@@ -32,6 +32,7 @@ export default function ProfileHoverCard({
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLDivElement | null>(null);
   const currentLocale = useLocale();
+  const tCommon = useTranslations("Common");
   const href = `/${locale ?? currentLocale}/profile/${user.username}`; // supports id or username
 
   const computePosition = useCallback(() => {
@@ -113,13 +114,13 @@ export default function ProfileHoverCard({
                     <b className="text-neutral-900 dark:text-neutral-100">
                       {user.followersCount ?? 0}
                     </b>{" "}
-                    Followers
+                    {tCommon("Followers")}
                   </span>
                   <span>
                     <b className="text-neutral-900 dark:text-neutral-100">
                       {user.followingCount ?? 0}
                     </b>{" "}
-                    Following
+                    {tCommon("Following")}
                   </span>
                 </div>
               </div>

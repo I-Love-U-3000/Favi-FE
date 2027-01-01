@@ -16,6 +16,7 @@ import {
 export default function StoryFeedStrip() {
   const { isAuthenticated, user } = useAuth();
   const t = useTranslations("Stories");
+  const tStoryFeed = useTranslations("StoryFeed");
 
   const cachedStories = getHomeStoriesCache(user?.id);
 
@@ -235,7 +236,7 @@ export default function StoryFeedStrip() {
               onClick={handleLoadMore}
               disabled={loadingMore}
               className="shrink-0 flex flex-col items-center gap-1.5 group disabled:opacity-50"
-              title="Load more stories"
+              title={tStoryFeed("LoadMoreTitle")}
             >
               <div className="w-14 h-14 rounded-full border-2 border-dashed border-sky-400 dark:border-sky-500 hover:border-sky-500 dark:hover:border-sky-400 flex items-center justify-center transition-all bg-sky-50/50 dark:bg-sky-950/20 group-hover:scale-105">
                 {loadingMore ? (
@@ -245,7 +246,7 @@ export default function StoryFeedStrip() {
                 )}
               </div>
               <span className="text-xs text-center max-w-[70px] truncate" style={{ color: "var(--text)" }}>
-                {loadingMore ? "Loading..." : "More"}
+                {loadingMore ? tStoryFeed("Loading") : tStoryFeed("More")}
               </span>
             </button>
           )}

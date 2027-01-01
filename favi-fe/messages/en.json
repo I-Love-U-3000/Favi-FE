@@ -145,13 +145,20 @@
     "Sad": "Sad",
     "Angry": "Angry",
     "NoReactionsYet": "No reactions yet",
-    "Reactions": "Reactions"
+    "Reactions": "Reactions",
+    "LoadMore": "Load more",
+    "Loading": "Loading..."
   },
   "Common": {
     "ChangeTheme": "Change theme",
     "ChooseTheme": "Choose a theme",
     "ChangeLanguage": "Change language",
-    "ChooseLanguage": "Choose a language"
+    "ChooseLanguage": "Choose a language",
+    "Loading": "Loading...",
+    "LoadMore": "Load more",
+    "Followers": "Followers",
+    "Following": "Following",
+    "More": "More"
   },
   "FriendsPage": {
     "Title": "Friends",
@@ -665,13 +672,15 @@
   "OnlineFriends": {
     "Title": "Online Friends",
     "NoFriendsOnline": "No friends online",
-    "Loading": "Loading..."
+    "Loading": "Loading...",
+    "LoadMore": "Load more"
   },
   "TrendingCollections": {
     "Title": "Trending Collections",
     "Post": "post",
     "Posts": "posts",
-    "Loading": "Loading..."
+    "Loading": "Loading...",
+    "LoadMore": "Load more"
   },
   "CreateMenu": {
     "CreatePost": "Create Post",
@@ -702,7 +711,54 @@
     "HoursAgo": "{h}h ago",
     "DaysAgo": "{d}d ago",
     "LoadMore": "Load more notifications",
+    "LoadMoreShort": "Load more",
     "Loading": "Loading...",
-    "DeleteAllReadConfirm": "Are you sure you want to delete all read notifications?"
+    "DeleteAllReadConfirm": "Are you sure you want to delete all read notifications?",
+    "Refresh": "Refresh notifications",
+    "ErrorTitle": "Error",
+    "SuccessTitle": "Success",
+    "LoadFailed": "Failed to load notifications",
+    "LoadMoreFailed": "Failed to load more notifications",
+    "MarkAllReadSuccess": "All notifications marked as read",
+    "MarkAllReadFailed": "Failed to mark all as read",
+    "RefreshedTitle": "Refreshed",
+    "RefreshedDescription": "Notifications have been refreshed"
+  },
+  "RelatedPosts": {
+    "Title": "Related Posts",
+    "ShowNSFW": "Show NSFW",
+    "LoadMore": "Load more"
+  },
+  "ChatList": {
+    "NoMessagesYet": "No messages yet",
+    "ImagePlaceholder": "[Image]",
+    "MediaPlaceholder": "[Media]",
+    "Loading": "Loading...",
+    "LoadMore": "Load more"
+  },
+  "StoryFeed": {
+    "LoadMoreTitle": "Load more stories",
+    "More": "More",
+    "Loading": "Loading..."
+  },
+  "CollectionDetail": {
+    "FallbackAlt": "collection",
+    "EditCollection": "Edit Collection",
+    "Loading": "Loading...",
+    "PostsMeta": "{count, plural, =1 {1 post} other {# posts}} • Created {date}",
+    "PrivacyPublic": "Public",
+    "PrivacyFollowers": "Followers",
+    "PrivacyPrivate": "Private",
+    "LoadErrorTitle": "Failed to load collection",
+    "LoadFailed": "Failed to load collection",
+    "Retry": "Retry",
+    "EmptyTitle": "No posts yet",
+    "EmptyDescription": "Add posts to this collection to see them here.",
+    "AddToCollection": "Add to collection",
+    "RemoveFromCollection": "Remove from collection",
+    "RemoveConfirm": "Remove this post from the collection?",
+    "RemoveFailed": "Failed to remove post from collection",
+    "LoadingMore": "Loading...",
+    "LoadMore": "Load more posts"
   }
 }

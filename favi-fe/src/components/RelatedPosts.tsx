@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/routing";
 import postAPI from "@/lib/api/postAPI";
 import type { PostResponse } from "@/types";
@@ -12,6 +13,7 @@ interface RelatedPostsProps {
 }
 
 export default function RelatedPosts({ postId, className = "" }: RelatedPostsProps) {
+  const t = useTranslations("RelatedPosts");
   const [posts, setPosts] = useState<PostResponse[]>([]);
   const [page, setPage] = useState(1);
   const [hasNext, setHasNext] = useState(false);
@@ -64,7 +66,7 @@ export default function RelatedPosts({ postId, className = "" }: RelatedPostsPro
     return (
       <div className={className}>
         <div className="text-sm font-semibold mb-3" style={{ color: "var(--text)" }}>
-          Related Posts
+          {t("Title")}
         </div>
         <PostSkeleton variant="grid" count={4} />
       </div>
@@ -75,7 +77,7 @@ export default function RelatedPosts({ postId, className = "" }: RelatedPostsPro
   return (
     <div className={className}>
       <div className="text-sm font-semibold mb-3" style={{ color: "var(--text)" }}>
-        Related Posts
+        {t("Title")}
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {posts.map((p) => (
@@ -99,7 +101,7 @@ export default function RelatedPosts({ postId, className = "" }: RelatedPostsPro
                   className="px-3 py-1.5 bg-black/70 hover:bg-black/80 text-white text-xs rounded-lg backdrop-blur-sm transition-colors"
                 >
                   <i className="pi pi-eye mr-1" />
-                  Show NSFW
+                  {t("ShowNSFW")}
                 </button>
               </div>
             )}
@@ -119,7 +121,7 @@ export default function RelatedPosts({ postId, className = "" }: RelatedPostsPro
               color: "white",
             }}
           >
-            <span>Load more</span>
+            <span>{t("LoadMore")}</span>
           </button>
         </div>
       )}

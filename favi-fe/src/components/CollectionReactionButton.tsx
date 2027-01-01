@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useTranslations } from "next-intl";
 import { useAuth } from "@/components/AuthProvider";
 import collectionAPI from "@/lib/api/collectionAPI";
 import { readCollectionReaction, writeCollectionReaction } from "@/lib/collectionCache";
@@ -35,6 +36,7 @@ export default function CollectionReactionButton({
   showCount = true,
 }: CollectionReactionButtonProps) {
   const { requireAuth } = useAuth();
+  const tReactions = useTranslations("Reactions");
   const [pickerOpen, setPickerOpen] = useState(false);
   const hoverTimer = useRef<number | null>(null);
 
@@ -158,7 +160,7 @@ export default function CollectionReactionButton({
           {userReaction ? (
             <span className={emojiSize}>{REACTION_EMOJIS[userReaction]}</span>
           ) : (
-            <img src="/reaction-default.svg" alt="react" className="w-4 h-4" />
+            <img src="/reaction-default.svg" alt={tReactions("Reactions")} className="w-4 h-4" />
           )}
         </button>
 
@@ -174,7 +176,7 @@ export default function CollectionReactionButton({
                 type="button"
                 className="w-8 h-8 grid place-items-center text-xl hover:scale-110 transition"
                 onClick={() => chooseReaction(r)}
-                title={r}
+                title={tReactions(r)}
               >
                 {REACTION_EMOJIS[r]}
               </button>

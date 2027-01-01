@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState, use } from "react";
 import { notFound } from "next/navigation";
-import Link from "next/link";
+import { useLocale, useTranslations } from "next-intl";
+import { Link } from "@/i18n/routing";
 
 import { Badge } from "primereact/badge";
 import { Button } from "primereact/button";
@@ -23,18 +24,15 @@ type Props = { params: Promise<{ id: string }> };
 const FALLBACK_COVER =
   "https://via.placeholder.com/1200x400/111827/ffffff?text=Collection";
 
-function formatDate(iso?: string) {
+function formatDate(iso?: string, locale = "en") {
   if (!iso) return "";
   try {
     const d = new Date(iso);
-    return d.toLocaleDateString("vi-VN", { year: "numeric", month: "short", day: "2-digit" });
+    const dateLocale = locale === "vi" ? "vi-VN" : "en-US";
+    return d.toLocaleDateString(dateLocale, { year: "numeric", month: "short", day: "2-digit" });
   } catch {
     return iso;
   }
-}
-
-function formatPrivacyLevel(level: string): string {
-  return level || "Public";
 }
 
 // Map "bất kỳ response post nào" -> PhotoPost
@@ -75,6 +73,8 @@ function mapToPhotoPost(p: any, fallbackId: string): PhotoPost | null {
 
 export default function CollectionDetail({ params }: Props) {
   const { id } = use(params);
+  const t = useTranslations("CollectionDetail");
+  const locale = useLocale();
   const { user } = useAuth();
   const { openCollectionComposer, openAddToCollectionDialog } = useOverlay();
 
@@ -89,8 +89,16 @@ export default function CollectionDetail({ params }: Props) {
 
   const privacyLabel = useMemo(() => {
     if (!coll) return "";
-    return formatPrivacyLevel(coll.privacyLevel);
-  }, [coll]);
+    switch (coll.privacyLevel) {
+      case "Private":
+        return t("PrivacyPrivate");
+      case "Followers":
+        return t("PrivacyFollowers");
+      case "Public":
+      default:
+        return t("PrivacyPublic");
+    }
+  }, [coll, t]);
 
   useEffect(() => {
     let alive = true;
@@ -133,7 +141,7 @@ export default function CollectionDetail({ params }: Props) {
           return;
         }
 
-        setError(e?.error || e?.message || "Failed to load collection");
+        setError(e?.error || e?.message || t("LoadFailed"));
         setLoading(false);
       }
     })();
@@ -141,7 +149,7 @@ export default function CollectionDetail({ params }: Props) {
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, t]);
 
   if (!loading && !coll) notFound();
 
@@ -171,7 +179,7 @@ export default function CollectionDetail({ params }: Props) {
     e.preventDefault();
     e.stopPropagation();
 
-    const confirmed = window.confirm("Remove this post from the collection?");
+    const confirmed = window.confirm(t("RemoveConfirm"));
     if (!confirmed) return;
 
     try {
@@ -180,7 +188,7 @@ export default function CollectionDetail({ params }: Props) {
       setColl(prev => prev ? { ...prev, postCount: Math.max(0, prev.postCount - 1) } : prev);
     } catch (error: any) {
       console.error("Error removing post from collection:", error);
-      alert(error?.error || error?.message || "Failed to remove post from collection");
+      alert(error?.error || error?.message || t("RemoveFailed"));
     }
   };
 
@@ -191,13 +199,13 @@ export default function CollectionDetail({ params }: Props) {
       {/* Cover + header */}
       <div className="relative">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={cover} alt={coll?.title || "collection"} className="w-full h-64 object-cover" />
+        <img src={cover} alt={coll?.title || t("FallbackAlt")} className="w-full h-64 object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
 
         {isOwner && !loading && coll && (
           <div className="absolute top-4 right-4">
             <Button
-              label="Edit Collection"
+              label={t("EditCollection")}
               icon="pi pi-pencil"
               rounded
               onClick={() => openCollectionComposer(coll as any)}
@@ -207,10 +215,10 @@ export default function CollectionDetail({ params }: Props) {
         )}
 
         <div className="absolute bottom-4 left-6 text-white">
-          <h1 className="text-2xl font-semibold">{loading ? "Loading..." : coll?.title}</h1>
+          <h1 className="text-2xl font-semibold">{loading ? t("Loading") : coll?.title}</h1>
           {!loading && coll && (
             <div className="text-xs opacity-90 mt-1">
-              {coll.postCount} posts • Created {formatDate(coll.createdAt)}
+              {t("PostsMeta", { count: coll.postCount, date: formatDate(coll.createdAt, locale) })}
             </div>
           )}
         </div>
@@ -253,10 +261,10 @@ export default function CollectionDetail({ params }: Props) {
             style={{ borderColor: "var(--border)", backgroundColor: "var(--bg-secondary, #fff)" }}
           >
             <div>
-              <div className="font-semibold">Không tải được collection</div>
+              <div className="font-semibold">{t("LoadErrorTitle")}</div>
               <div className="text-sm opacity-80">{error}</div>
             </div>
-            <Button label="Retry" icon="pi pi-refresh" onClick={() => location.reload()} />
+            <Button label={t("Retry")} icon="pi pi-refresh" onClick={() => location.reload()} />
           </div>
         )}
       </div>
@@ -270,8 +278,8 @@ export default function CollectionDetail({ params }: Props) {
             className="rounded-xl border p-8 text-center"
             style={{ borderColor: "var(--border)", backgroundColor: "var(--bg-secondary, #fff)" }}
           >
-            <div className="text-lg font-semibold">Chưa có bài viết</div>
-            <div className="text-sm opacity-75 mt-1">Thêm post vào collection để hiển thị ở đây.</div>
+            <div className="text-lg font-semibold">{t("EmptyTitle")}</div>
+            <div className="text-sm opacity-75 mt-1">{t("EmptyDescription")}</div>
           </div>
         ) : (
           <>
@@ -313,7 +321,7 @@ export default function CollectionDetail({ params }: Props) {
                             type="button"
                             onClick={handleAddToCollection}
                             className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
-                            title="Add to collection"
+                            title={t("AddToCollection")}
                           >
                             <i className="pi pi-bookmark text-sm" />
                           </button>
@@ -322,7 +330,7 @@ export default function CollectionDetail({ params }: Props) {
                               type="button"
                               onClick={(e) => handleRemoveFromCollection(e, p.id)}
                               className="p-1 rounded-full hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition-colors"
-                              title="Remove from collection"
+                              title={t("RemoveFromCollection")}
                             >
                               <i className="pi pi-times text-sm" />
                             </button>
@@ -338,7 +346,7 @@ export default function CollectionDetail({ params }: Props) {
             {hasMore && (
               <div className="mt-8 flex justify-center">
                 <Button
-                  label={loadingMore ? "Đang tải..." : "Tải thêm bài viết"}
+                  label={loadingMore ? t("LoadingMore") : t("LoadMore")}
                   icon={loadingMore ? "pi pi-spin pi-spinner" : "pi pi-chevron-down"}
                   disabled={loadingMore}
                   onClick={loadMorePosts}

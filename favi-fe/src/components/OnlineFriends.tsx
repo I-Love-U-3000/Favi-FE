@@ -228,10 +228,10 @@ export default function OnlineFriends() {
               {loadingMore ? (
                 <>
                   <i className="pi pi-spin pi-spinner text-xs" />
-                  <span>Loading...</span>
+                  <span>{t("Loading")}</span>
                 </>
               ) : (
-                <span>Load more</span>
+                <span>{t("LoadMore")}</span>
               )}
             </button>
           </div>

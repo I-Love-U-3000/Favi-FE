@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import Link from "next/link";
+import { Link } from "@/i18n/routing";
 import { useTranslations } from "next-intl";
 
 import collectionAPI from "@/lib/api/collectionAPI";
@@ -230,10 +230,10 @@ export default function TrendingCollections() {
               {loadingMore ? (
                 <>
                   <i className="pi pi-spin pi-spinner text-xs" />
-                  <span>Loading...</span>
+                  <span>{t("Loading")}</span>
                 </>
               ) : (
-                <span>Load more</span>
+                <span>{t("LoadMore")}</span>
               )}
             </button>
           </div>

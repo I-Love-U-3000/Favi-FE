@@ -145,13 +145,20 @@
     "Sad": "Buồn",
     "Angry": "Phẫn nộ",
     "NoReactionsYet": "Chưa có cảm xúc nào",
-    "Reactions": "Cảm xúc"
+    "Reactions": "Cảm xúc",
+    "LoadMore": "Tải thêm",
+    "Loading": "Đang tải..."
   },
   "Common": {
     "ChangeTheme": "Đổi giao diện",
     "ChooseTheme": "Chọn giao diện",
     "ChangeLanguage": "Đổi ngôn ngữ",
-    "ChooseLanguage": "Chọn ngôn ngữ"
+    "ChooseLanguage": "Chọn ngôn ngữ",
+    "Loading": "Đang tải...",
+    "LoadMore": "Tải thêm",
+    "Followers": "Người theo dõi",
+    "Following": "Đang theo dõi",
+    "More": "Thêm"
   },
   "FriendsPage": {
     "Title": "Bạn bè",
@@ -665,13 +672,15 @@
   "OnlineFriends": {
     "Title": "Bạn bè trực tuyến",
     "NoFriendsOnline": "Không có bạn bè trực tuyến",
-    "Loading": "Đang tải..."
+    "Loading": "Đang tải...",
+    "LoadMore": "Tải thêm"
   },
   "TrendingCollections": {
     "Title": "Bộ sưu tập thịnh hành",
     "Post": "bài viết",
     "Posts": "bài viết",
-    "Loading": "Đang tải..."
+    "Loading": "Đang tải...",
+    "LoadMore": "Tải thêm"
   },
   "CreateMenu": {
     "CreatePost": "Tạo bài viết",
@@ -702,7 +711,54 @@
     "HoursAgo": "{h} giờ trước",
     "DaysAgo": "{d} ngày trước",
     "LoadMore": "Tải thêm thông báo",
+    "LoadMoreShort": "Tải thêm",
     "Loading": "Đang tải...",
-    "DeleteAllReadConfirm": "Bạn có chắc chắn muốn xóa tất cả thông báo đã đọc?"
+    "DeleteAllReadConfirm": "Bạn có chắc chắn muốn xóa tất cả thông báo đã đọc?",
+    "Refresh": "Làm mới thông báo",
+    "ErrorTitle": "Lỗi",
+    "SuccessTitle": "Thành công",
+    "LoadFailed": "Không thể tải thông báo",
+    "LoadMoreFailed": "Không thể tải thêm thông báo",
+    "MarkAllReadSuccess": "Đã đánh dấu tất cả thông báo là đã đọc",
+    "MarkAllReadFailed": "Không thể đánh dấu tất cả là đã đọc",
+    "RefreshedTitle": "Đã làm mới",
+    "RefreshedDescription": "Thông báo đã được làm mới"
+  },
+  "RelatedPosts": {
+    "Title": "Bài viết liên quan",
+    "ShowNSFW": "Hiển thị nội dung nhạy cảm",
+    "LoadMore": "Tải thêm"
+  },
+  "ChatList": {
+    "NoMessagesYet": "Chưa có tin nhắn",
+    "ImagePlaceholder": "[Hình ảnh]",
+    "MediaPlaceholder": "[Đa phương tiện]",
+    "Loading": "Đang tải...",
+    "LoadMore": "Tải thêm"
+  },
+  "StoryFeed": {
+    "LoadMoreTitle": "Tải thêm tin",
+    "More": "Thêm",
+    "Loading": "Đang tải..."
+  },
+  "CollectionDetail": {
+    "FallbackAlt": "bộ sưu tập",
+    "EditCollection": "Chỉnh sửa bộ sưu tập",
+    "Loading": "Đang tải...",
+    "PostsMeta": "{count} bài viết • Tạo ngày {date}",
+    "PrivacyPublic": "Công khai",
+    "PrivacyFollowers": "Người theo dõi",
+    "PrivacyPrivate": "Riêng tư",
+    "LoadErrorTitle": "Không tải được bộ sưu tập",
+    "LoadFailed": "Không tải được bộ sưu tập",
+    "Retry": "Thử lại",
+    "EmptyTitle": "Chưa có bài viết",
+    "EmptyDescription": "Thêm bài viết vào bộ sưu tập để hiển thị ở đây.",
+    "AddToCollection": "Thêm vào bộ sưu tập",
+    "RemoveFromCollection": "Xóa khỏi bộ sưu tập",
+    "RemoveConfirm": "Xóa bài viết này khỏi bộ sưu tập?",
+    "RemoveFailed": "Không thể xóa bài viết khỏi bộ sưu tập",
+    "LoadingMore": "Đang tải...",
+    "LoadMore": "Tải thêm bài viết"
   }
 }
