@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState, useRef, useMemo, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState, useRef, useCallback } from "react";
+import { Button } from "primereact/button";
+import { useRouter } from "@/i18n/routing";
 import storyAPI from "@/lib/api/storyAPI";
 import type { StoryResponse, StoryFeedResponse } from "@/types";
 import { useTranslations } from "next-intl";
 import StoryViewersDialog from "./StoryViewersDialog";
 import { useAuth } from "@/components/AuthProvider";
+import { useOverlay } from "@/components/RootProvider";
 
 interface StoryViewerDialogProps {
   visible: boolean;
@@ -19,6 +21,8 @@ interface StoryViewerDialogProps {
   onStoriesViewed?: () => void;
   onViewerReady?: () => void;
 }
+
+const STORY_DURATION_MS = 5000;
 
 export default function StoryViewerDialog({
   visible,
@@ -33,644 +37,631 @@ export default function StoryViewerDialog({
   const t = useTranslations("Stories");
   const router = useRouter();
   const { user } = useAuth();
+  const { showToast, confirm } = useOverlay();
 
-  // State management
   const [storyFeeds, setStoryFeeds] = useState<StoryFeedResponse[]>([]);
   const [currentFeedIndex, setCurrentFeedIndex] = useState(0);
   const [currentStoryIndex, setCurrentStoryIndex] = useState(0);
-  const [progress, setProgress] = useState(0);
   const [loading, setLoading] = useState(false);
   const [viewersDialogVisible, setViewersDialogVisible] = useState(false);
   const [nsfwConfirmedStories, setNsfwConfirmedStories] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
-
-  const isStoryNSFWConfirmed = (storyId: string) => {
-    return isNSFWConfirmed(storyId) || nsfwConfirmedStories.has(storyId);
-  };
-
-  const confirmStoryNSFW = (storyId: string) => {
-    setNsfwConfirmedStories(prev => new Set(prev).add(storyId));
-    onNSFWConfirm?.(storyId);
-  };
   const [archiving, setArchiving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [isViewingArchived, setIsViewingArchived] = useState(false);
   const [autoPlayEnabled, setAutoPlayEnabled] = useState(true);
 
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const isMountedRef = useRef(true);
-  const progressRef = useRef(0);
+  const loadingRef = useRef(false);
   const storyStateRef = useRef({
     currentFeedIndex: 0,
     currentStoryIndex: 0,
     storyFeeds: [] as StoryFeedResponse[],
   });
-  // Prevent infinite re-renders with useMemo
-  const storyState = useMemo(() => ({
-    currentFeedIndex,
-    currentStoryIndex,
-    storyFeeds,
-  }), [currentFeedIndex, currentStoryIndex, storyFeeds]);
 
-  // Memoize props to prevent unnecessary re-renders
-  const memoInitialStoryFeed = useMemo(() => initialStoryFeed, [initialStoryFeed?.profileId]);
-  const memoInitialProfileId = useMemo(() => initialProfileId, [initialProfileId]);
+  useEffect(() => {
+    storyStateRef.current = { currentFeedIndex, currentStoryIndex, storyFeeds };
+  }, [currentFeedIndex, currentStoryIndex, storyFeeds]);
 
-  const loadingRef = useRef(false); // Prevent multiple simultaneous loads
+  const isStoryNSFWConfirmed = (storyId: string) =>
+    isNSFWConfirmed(storyId) || nsfwConfirmedStories.has(storyId);
 
-  // Navigation functions
+  const confirmStoryNSFW = (storyId: string) => {
+    setNsfwConfirmedStories((prev) => new Set(prev).add(storyId));
+    onNSFWConfirm?.(storyId);
+  };
+
   const nextStory = useCallback(() => {
-    const { currentFeedIndex, currentStoryIndex, storyFeeds } = storyStateRef.current;
-    const currentFeed = storyFeeds[currentFeedIndex];
-    if (!currentFeed || storyFeeds.length === 0) return;
+    const { currentFeedIndex: fIdx, currentStoryIndex: sIdx, storyFeeds: feeds } = storyStateRef.current;
+    const feed = feeds[fIdx];
+    if (!feed || feeds.length === 0) return;
 
-    if (currentStoryIndex < currentFeed.stories.length - 1) {
-      setCurrentStoryIndex(currentStoryIndex + 1);
-      storyStateRef.current.currentStoryIndex = currentStoryIndex + 1;
-      progressRef.current = 0;
-    } else if (currentFeedIndex < storyFeeds.length - 1) {
-      setCurrentFeedIndex(currentFeedIndex + 1);
+    if (sIdx < feed.stories.length - 1) {
+      setCurrentStoryIndex(sIdx + 1);
+    } else if (fIdx < feeds.length - 1) {
+      setCurrentFeedIndex(fIdx + 1);
       setCurrentStoryIndex(0);
-      storyStateRef.current.currentFeedIndex = currentFeedIndex + 1;
-      storyStateRef.current.currentStoryIndex = 0;
-      progressRef.current = 0;
     } else {
-      // End of stories
       onHide();
     }
   }, [onHide]);
 
   const prevStory = useCallback(() => {
-    const { currentFeedIndex, currentStoryIndex, storyFeeds } = storyStateRef.current;
-    if (storyFeeds.length === 0) return;
+    const { currentFeedIndex: fIdx, currentStoryIndex: sIdx, storyFeeds: feeds } = storyStateRef.current;
+    if (feeds.length === 0) return;
 
-
-    if (currentStoryIndex > 0) {
-      setCurrentStoryIndex(currentStoryIndex - 1);
-      storyStateRef.current.currentStoryIndex = currentStoryIndex - 1;
-      progressRef.current = 0;
-    } else if (currentFeedIndex > 0) {
-      setCurrentFeedIndex(currentFeedIndex - 1);
-      const prevFeed = storyFeeds[currentFeedIndex - 1];
-      if (prevFeed) {
+    if (sIdx > 0) {
+      setCurrentStoryIndex(sIdx - 1);
+    } else if (fIdx > 0) {
+      const prevFeed = feeds[fIdx - 1];
+      if (prevFeed && prevFeed.stories.length > 0) {
+        setCurrentFeedIndex(fIdx - 1);
         setCurrentStoryIndex(prevFeed.stories.length - 1);
-        storyStateRef.current.currentFeedIndex = currentFeedIndex - 1;
-        storyStateRef.current.currentStoryIndex = prevFeed.stories.length - 1;
-        progressRef.current = 0;
       }
     }
-  }, [onHide]);
-
-  // Component mount check
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      loadingRef.current = false;
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-      }
-    };
   }, []);
 
-  // Lock body scroll and prevent key events when dialog is open
-  useEffect(() => {
-    if (visible) {
-      document.body.style.overflow = "hidden";
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") {
-          onHide();
-        }
-      };
-      window.addEventListener("keydown", handleKeyDown);
-      return () => {
-        document.body.style.overflow = "";
-        window.removeEventListener("keydown", handleKeyDown);
-      };
-    }
-  }, [visible, onHide]);
+  const loadStories = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
+    setError(null);
 
-  // Load stories when dialog opens - simplified approach
+    try {
+      let feed: StoryFeedResponse[] = [];
+      if (archivedStories && archivedStories.length > 0) {
+        setIsViewingArchived(true);
+        const profileIds = Array.from(new Set(archivedStories.map((s) => s.profileId)));
+        feed = profileIds.map((profileId) => {
+          const profileStories = archivedStories.filter((s) => s.profileId === profileId);
+          const profile = profileStories[0];
+          return {
+            profileId,
+            profileUsername: profile.profileUsername,
+            profileAvatarUrl: profile.profileAvatarUrl || null,
+            stories: profileStories,
+          };
+        });
+      } else {
+        setIsViewingArchived(false);
+        if (initialStoryFeed) {
+          if (!initialStoryFeed.profileId || !initialStoryFeed.profileUsername || !initialStoryFeed.stories) {
+            throw new Error(t("LoadFailed"));
+          }
+          feed = [initialStoryFeed];
+        } else if (initialProfileId) {
+          const feedRes = await storyAPI.getFeed(1, 50);
+          const allFeeds = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
+          const idx = allFeeds.findIndex((f: any) => f.profileId === initialProfileId);
+          feed = idx >= 0 ? [allFeeds[idx]] : [];
+        } else {
+          const feedRes = await storyAPI.getFeed(1, 50);
+          feed = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
+        }
+      }
+
+      if (!feed || feed.length === 0) {
+        setStoryFeeds([]);
+      } else {
+        setStoryFeeds(feed);
+        setCurrentFeedIndex(0);
+        setCurrentStoryIndex(0);
+        setViewersDialogVisible(false);
+        setNsfwConfirmedStories(new Set());
+      }
+    } catch (e: any) {
+      setError(e?.error || e?.message || t("LoadFailed"));
+    } finally {
+      setLoading(false);
+      loadingRef.current = false;
+    }
+  }, [archivedStories, initialStoryFeed, initialProfileId, t]);
+
+  // Load when dialog opens; notify parent when closing
   useEffect(() => {
     if (!visible) {
       setAutoPlayEnabled(true);
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      // Call onStoriesViewed when dialog closes to refresh the feed
-      onStoriesViewed?.();
+      setViewersDialogVisible(false);
+      setError(null);
       return;
     }
-
-    // Simple load function without complex state management
-    const loadStories = async () => {
-      if (loadingRef.current) {
-        console.log("Already loading, skipping...");
-        return;
-      }
-
-      console.log("Starting to load stories...");
-      loadingRef.current = true;
-
-      setLoading(true);
-
-
-      try {
-        let feed: StoryFeedResponse[] = [];
-        if (archivedStories && archivedStories.length > 0) {
-          const profileIds = Array.from(new Set(archivedStories.map((s: StoryResponse) => s.profileId)));
-          feed = profileIds.map(profileId => {
-            const profileStories = archivedStories.filter((s: StoryResponse) => s.profileId === profileId);
-            const profile = profileStories[0];
-            return {
-              profileId,
-              profileUsername: profile.profileUsername,
-              profileAvatarUrl: profile.profileAvatarUrl || null,
-              stories: profileStories
-            };
-          });
-        } else {
-          if (initialStoryFeed) {
-            if (!initialStoryFeed.profileId || !initialStoryFeed.profileUsername || !initialStoryFeed.stories) {
-              throw new Error("Invalid story feed data");
-            }
-            feed = [initialStoryFeed];
-          } else if (initialProfileId) {
-            const feedRes = await storyAPI.getFeed(1, 50);
-            const allFeeds = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
-            const idx = allFeeds.findIndex((f: any) => f.profileId === initialProfileId);
-            feed = idx >= 0 ? [allFeeds[idx]] : [];
-          } else {
-            const feedRes = await storyAPI.getFeed(1, 50);
-            feed = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
-          }
-        }
-
-        if (!feed || feed.length === 0) {
-          throw new Error("No stories found");
-        }
-
-        // Single state update to avoid multiple renders
-        setStoryFeeds(feed);
-        // Use setState updater function to ensure we get the latest state
-        setCurrentFeedIndex(0);
-        setCurrentStoryIndex(0);
-        storyStateRef.current = {
-          currentFeedIndex: 0,
-          currentStoryIndex: 0,
-          storyFeeds: feed
-        };
-        setProgress(0);
-        progressRef.current = 0;
-        setViewersDialogVisible(false);
-        setNsfwConfirmedStories(new Set());
-      } catch (e: any) {
-        console.error("Failed to load stories:", e);
-        setError(e?.error || e?.message || "Failed to load stories");
-      } finally {
-        setLoading(false);
-        loadingRef.current = false;
-      }
-    };
-
     loadStories();
-
     return () => {
-      // Clean up any ongoing operations
-      loadingRef.current = false;
+      onStoriesViewed?.();
     };
-  }, [visible]); // Simplified to only depend on visible
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
-
-
-
-  // Auto-progress through stories - CSS animation approach
+  // Lock body scroll & keyboard navigation
   useEffect(() => {
-    if (!visible || loading || viewersDialogVisible || !autoPlayEnabled) return;
+    if (!visible) return;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (viewersDialogVisible) return;
+      if (e.key === "Escape") {
+        onHide();
+      } else if (e.key === "ArrowRight") {
+        nextStory();
+      } else if (e.key === "ArrowLeft") {
+        prevStory();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        setAutoPlayEnabled((prev) => !prev);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = "";
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [visible, viewersDialogVisible, onHide, nextStory, prevStory]);
+
+  const currentFeed = storyFeeds[currentFeedIndex];
+  const currentStory = currentFeed?.stories[currentStoryIndex];
+
+  // Auto-advance timer (restarts cleanly on every story change)
+  useEffect(() => {
+    if (!visible || loading || viewersDialogVisible || !autoPlayEnabled || !currentStory) return;
+    if (currentStory.isNSFW && !isStoryNSFWConfirmed(currentStory.id)) return;
 
     const timer = setTimeout(() => {
-      // Time to move to next story
-      const { storyFeeds, currentFeedIndex, currentStoryIndex } = storyStateRef.current;
-      if (storyFeeds.length > 0) {
-
-        const currentFeed = storyFeeds[currentFeedIndex];
-        if (currentFeed && currentStoryIndex < currentFeed.stories.length - 1) {
-          setCurrentStoryIndex(prev => prev + 1);
-        } else if (currentFeedIndex < storyFeeds.length - 1) {
-          setCurrentFeedIndex(prev => prev + 1);
-          setCurrentStoryIndex(0);
-        } else {
-          // End of stories
-          onHide();
-        }
-      }
-    }, 5000); // 5 seconds per story
+      nextStory();
+    }, STORY_DURATION_MS);
 
     return () => clearTimeout(timer);
-  }, [visible, loading, viewersDialogVisible, autoPlayEnabled, onHide]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, loading, viewersDialogVisible, autoPlayEnabled, currentFeedIndex, currentStoryIndex, currentStory?.id, nsfwConfirmedStories, nextStory]);
 
-  // Record view when story is shown - triggers on story change
+  // Record view when story is shown
   useEffect(() => {
-    if (!visible || loading || isViewingArchived) return;
-
-    const { currentFeedIndex, currentStoryIndex, storyFeeds } = storyStateRef.current;
-    if (storyFeeds.length === 0) return;
-
-    const currentFeed = storyFeeds[currentFeedIndex];
-    if (!currentFeed || currentStoryIndex >= currentFeed.stories.length) return;
-
-    const story = currentFeed.stories[currentStoryIndex];
-    if (story && !story.hasViewed) {
-      storyAPI.recordView(story.id).catch(console.error);
-      // Mark as viewed locally to prevent duplicate calls
-      story.hasViewed = true;
+    if (!visible || loading || isViewingArchived || !currentStory) return;
+    if (!currentStory.hasViewed) {
+      storyAPI.recordView(currentStory.id).catch(console.error);
+      currentStory.hasViewed = true;
     }
-  }, [visible, loading, isViewingArchived, currentFeedIndex, currentStoryIndex]);
+  }, [visible, loading, isViewingArchived, currentStory]);
+
+  const removeCurrentStoryLocally = () => {
+    if (!currentStory || !currentFeed) return;
+    const isLastInFeed = currentFeed.stories.length <= 1;
+    setStoryFeeds((prev) =>
+      prev
+        .map((feed, idx) =>
+          idx === currentFeedIndex
+            ? { ...feed, stories: feed.stories.filter((s) => s.id !== currentStory.id) }
+            : feed
+        )
+        .filter((feed) => feed.stories.length > 0)
+    );
+
+    if (isLastInFeed) {
+      if (storyFeeds.length <= 1) {
+        onHide();
+      } else {
+        setCurrentFeedIndex((prev) => Math.max(0, Math.min(prev, storyFeeds.length - 2)));
+        setCurrentStoryIndex(0);
+      }
+    } else if (currentStoryIndex >= currentFeed.stories.length - 1) {
+      setCurrentStoryIndex(Math.max(0, currentStoryIndex - 1));
+    }
+  };
 
   const handleArchive = async () => {
-    if (!currentStory) return;
+    if (!currentStory || archiving) return;
     try {
       setArchiving(true);
       await storyAPI.archive(currentStory.id);
-      // Remove the archived story from the current feed
-      setStoryFeeds(prev => prev.map((feed, idx) => {
-        if (idx === currentFeedIndex) {
-          return {
-            ...feed,
-            stories: feed.stories.filter(s => s.id !== currentStory.id)
-          };
-        }
-        return feed;
-      }));
-      // Move to next story or close if no more stories
-      if (currentFeed.stories.length > 1) {
-        nextStory();
-      } else {
-        onHide();
-      }
+      showToast({
+        severity: "success",
+        summary: t("SuccessTitle"),
+        detail: t("ArchiveSuccess"),
+      });
+      removeCurrentStoryLocally();
     } catch (e: any) {
-      console.error("Failed to archive story:", e);
-      alert(e?.error || e?.message || "Failed to archive story");
+      showToast({
+        severity: "error",
+        summary: t("ErrorTitle"),
+        detail: e?.error || e?.message || t("ArchiveError"),
+      });
     } finally {
       setArchiving(false);
     }
   };
 
-  const handleDelete = async () => {
-    if (!currentStory) return;
-    if (!confirm("Are you sure you want to delete this story? This action cannot be undone.")) return;
-
+  const performDelete = async () => {
+    if (!currentStory || deleting) return;
     try {
       setDeleting(true);
       await storyAPI.delete(currentStory.id);
-      // Remove the deleted story from the current feed
-      setStoryFeeds(prev => prev.map((feed, idx) => {
-        if (idx === currentFeedIndex) {
-          return {
-            ...feed,
-            stories: feed.stories.filter(s => s.id !== currentStory.id)
-          };
-        }
-        return feed;
-      }));
-      // Move to next story or close if no more stories
-      if (currentFeed.stories.length > 1) {
-        nextStory();
-      } else {
-        onHide();
-      }
+      showToast({
+        severity: "success",
+        summary: t("SuccessTitle"),
+        detail: t("DeleteSuccess"),
+      });
+      removeCurrentStoryLocally();
     } catch (e: any) {
-      console.error("Failed to delete story:", e);
-      alert(e?.error || e?.message || "Failed to delete story");
+      showToast({
+        severity: "error",
+        summary: t("ErrorTitle"),
+        detail: e?.error || e?.message || t("DeleteError"),
+      });
     } finally {
       setDeleting(false);
     }
   };
 
-  const currentFeed = storyFeeds[currentFeedIndex];
-  const currentStory = currentFeed?.stories[currentStoryIndex];
+  const handleDeleteClick = () => {
+    if (!currentStory || deleting) return;
+    setAutoPlayEnabled(false);
+    confirm({
+      header: t("DeleteConfirmHeader"),
+      message: t("DeleteConfirmMessage"),
+      icon: "pi pi-exclamation-triangle",
+      acceptLabel: t("Delete"),
+      rejectLabel: t("Cancel"),
+      acceptClassName: "p-button-danger",
+      accept: () => {
+        void performDelete();
+      },
+      reject: () => {
+        setAutoPlayEnabled(true);
+      },
+    });
+  };
+
+  const formatTimeAgo = (dateString: string) => {
+    const date = new Date(dateString);
+    const now = new Date();
+    const seconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+    if (seconds < 60) return t("JustNow");
+    if (seconds < 3600) return t("MinutesAgo", { count: Math.floor(seconds / 60) });
+    if (seconds < 86400) return t("HoursAgo", { count: Math.floor(seconds / 3600) });
+    if (seconds < 604800) return t("DaysAgo", { count: Math.floor(seconds / 86400) });
+    return date.toLocaleDateString();
+  };
 
   if (!visible) return null;
 
-  if (loading || storyFeeds.length === 0 || !currentStory) {
+  const isFirstStory = currentFeedIndex === 0 && currentStoryIndex === 0;
+  const isLastStory =
+    !!currentFeed &&
+    currentFeedIndex === storyFeeds.length - 1 &&
+    currentStoryIndex === currentFeed.stories.length - 1;
 
-    // Check if we have feeds but stories are empty
-    if (!loading && storyFeeds.length > 0) {
-      const firstFeed = storyFeeds[0];
-
-      // If we have feeds but no stories, show empty state for that specific case
-      if (firstFeed.stories.length === 0) {
-        return (
-          <div
-            className="fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center"
-            onClick={onHide}
-          >
-            <div className="text-white text-center">
-              <i className="pi pi-image text-4xl mb-4 opacity-50" />
-              <div className="text-xl mb-2">No stories available</div>
-              <div className="text-sm opacity-70">This profile has no stories to view.</div>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onHide();
-                }}
-                className="mt-4 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition-colors"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        );
-      }
-    }
-
-    if (error) {
-      return (
-        <div
-          className="fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center"
-          onClick={onHide}
-        >
-          <div className="text-white text-center mb-4">
-            <i className="pi pi-exclamation-triangle text-4xl mb-2" />
-            <div className="text-xl font-semibold mb-2">Failed to load stories</div>
-            <div className="text-sm opacity-80">{error}</div>
-          </div>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setError(null);
-              // Force reload by setting loading true and triggering useEffect
-              setLoading(true);
-              const loadStories = async () => {
-                try {
-                  const feedRes = await storyAPI.getFeed(1, 50);
-                  const feed = feedRes?.data || feedRes?.items || (Array.isArray(feedRes) ? feedRes : []);
-                  setStoryFeeds(feed);
-                  storyStateRef.current.storyFeeds = feed;
-                  setError(null);
-                } catch (e: any) {
-                  console.error("Failed to reload stories:", e);
-                  setError(e?.error || e?.message || "Failed to reload stories");
-                } finally {
-                  setLoading(false);
-                }
-              };
-              loadStories();
-            }}
-            className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition-colors"
-          >
-            Try Again
-          </button>
-        </div>
-      );
-    }
-
-    // Handle case when no stories are available
-    if (!loading && storyFeeds.length === 0) {
-      return (
-        <div
-          className="fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center"
-          onClick={onHide}
-        >
-          <div className="text-white text-center">
-            <i className="pi pi-image text-4xl mb-4 opacity-50" />
-            <div className="text-xl mb-2">No stories available</div>
-            <div className="text-sm opacity-70">There are no stories to view at the moment.</div>
-          </div>
-        </div>
-      );
-    }
-
+  // Loading state
+  if (loading) {
     return (
       <div
-        className="fixed inset-0 z-[9999] bg-black flex items-center justify-center"
+        className="fixed inset-0 z-[9990] bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white"
         onClick={onHide}
       >
-        <div className="text-white text-lg">{t("Loading")}</div>
+        <i className="pi pi-spin pi-spinner text-3xl" style={{ color: "var(--primary)" }} />
+        <div className="text-sm opacity-80">{t("Loading")}</div>
       </div>
     );
   }
 
-  return (
-    <div
-      className="fixed inset-0 z-[9999] bg-black touch-none"
-      onClick={onHide}
-    >
-      <div className="relative w-full h-full flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
-        {/* Progress bars */}
-        <div className="absolute top-0 left-0 right-0 z-20 flex gap-1 p-2">
-          {currentFeed.stories.map((_, idx) => (
-            <div
-              key={idx}
-              className="flex-1 h-0.5 bg-white/30 rounded-full overflow-hidden"
-            >
-              <div
-                className={`h-full bg-white ${idx === currentStoryIndex && autoPlayEnabled ? 'animate-progress' : ''}`}
-                style={{
-                  width:
-                    idx < currentStoryIndex
-                      ? "100%"
-                      : idx === currentStoryIndex
-                        ? "0%" // Animation will handle the progress
-                        : "0%",
-                }}
-              />
-            </div>
-          ))}
-        </div>
-
-        {/* Header */}
-        <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between p-4 pt-6 bg-gradient-to-b from-black/60 to-transparent">
-          <div className="flex items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={currentFeed.profileAvatarUrl || "/avatar-default.svg"}
-              alt={currentFeed.profileUsername}
-              className="w-10 h-10 rounded-full border-2 border-white"
-            />
-            <div className="text-white text-left">
-              <div className="text-sm font-semibold flex items-center gap-2">
-                {currentFeed.profileUsername}
-                {isViewingArchived && (
-                  <span className="text-xs bg-gray-700/80 px-2 py-0.5 rounded-full">Archived</span>
-                )}
-              </div>
-              <div className="text-xs opacity-80">
-                {new Date(currentStory.createdAt).toLocaleDateString()}
-              </div>
-            </div>
+  // Error state
+  if (error) {
+    return (
+      <div
+        className="fixed inset-0 z-[9990] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+        onClick={onHide}
+      >
+        <div
+          className="w-full max-w-sm rounded-2xl border p-6 text-center space-y-4 shadow-2xl"
+          style={{
+            backgroundColor: "var(--bg-secondary)",
+            borderColor: "var(--border)",
+            color: "var(--text)",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="w-12 h-12 mx-auto rounded-xl bg-red-500/15 text-red-500 flex items-center justify-center">
+            <i className="pi pi-exclamation-triangle text-xl" />
           </div>
-
-          <div className="flex items-center gap-2">
-            {/* Action buttons for story owner */}
-            {user?.id === currentStory.profileId && (
-              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                {!isViewingArchived ? (
-                  <>
-                    <button
-                      onClick={handleArchive}
-                      disabled={archiving}
-                      className="px-3 py-1.5 bg-blue-500/80 hover:bg-blue-500 text-white text-xs rounded-full flex items-center gap-1 transition-colors disabled:opacity-50"
-                      title="Archive story"
-                    >
-                      {archiving ? (
-                        <>
-                          <i className="pi pi-spin pi-spinner" />
-                        </>
-                      ) : (
-                        <>
-                          <i className="pi pi-box" />
-                          Archive
-                        </>
-                      )}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => {
-                        // Placeholder for unarchive - backend needed
-                        alert("Unarchive feature coming soon!");
-                      }}
-                      className="px-3 py-1.5 bg-green-500/80 hover:bg-green-500 text-white text-xs rounded-full flex items-center gap-1 transition-colors"
-                      title="Unarchive story"
-                    >
-                      <>
-                        <i className="pi pi-undo" />
-                        Unarchive
-                      </>
-                    </button>
-                  </>
-                )}
-                <button
-                  onClick={handleDelete}
-                  disabled={deleting}
-                  className="px-3 py-1.5 bg-red-500/80 hover:bg-red-500 text-white text-xs rounded-full flex items-center gap-1 transition-colors disabled:opacity-50"
-                  title="Delete story"
-                >
-                  {deleting ? (
-                    <>
-                      <i className="pi pi-spin pi-spinner" />
-                    </>
-                  ) : (
-                    <>
-                      <i className="pi pi-trash" />
-                      Delete
-                    </>
-                  )}
-                </button>
-              </div>
-            )}
-
-            {/* Auto-play toggle */}
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setAutoPlayEnabled(!autoPlayEnabled);
-              }}
-              className="w-8 h-8 flex items-center justify-center text-white hover:bg-white/10 rounded-full text-xs"
-              title={autoPlayEnabled ? "Pause auto-play" : "Play auto-play"}
-            >
-              {autoPlayEnabled ? (
-                <i className="pi pi-pause" />
-              ) : (
-                <i className="pi pi-play" />
-              )}
-            </button>
-
-            <button
-              onClick={onHide}
-              className="w-10 h-10 flex items-center justify-center text-white hover:bg-white/10 rounded-full"
-              aria-label="Close"
-            >
-              <i className="pi pi-times text-lg" />
-            </button>
+          <div>
+            <h3 className="text-base font-semibold">{t("LoadFailed")}</h3>
+            <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
+              {error}
+            </p>
           </div>
-        </div>
-
-        {/* Story media - Full screen */}
-        <div className="relative w-full h-full max-h-screen flex items-center justify-center">
-          <div className="relative w-full h-full max-w-md mx-auto">
-            {currentStory.mediaUrl.endsWith(".mp4") ||
-              currentStory.mediaUrl.endsWith(".mov") ||
-              currentStory.mediaUrl.endsWith(".webm") ? (
-              <video
-                src={currentStory.mediaUrl}
-                className={`w-full h-full object-cover ${currentStory.isNSFW && !isNSFWConfirmed(currentStory.id) ? 'blur-3xl' : ''}`}
-                style={{ maxHeight: "100vh" }}
-                autoPlay
-                playsInline
-                muted
-              />
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={currentStory.thumbnailUrl || currentStory.mediaUrl}
-                alt="Story"
-                className={`w-full h-full object-cover ${currentStory.isNSFW && !isNSFWConfirmed(currentStory.id) ? 'blur-3xl' : ''}`}
-                style={{ maxHeight: "100vh" }}
-              />
-            )}
-
-            {/* NSFW overlay */}
-            {currentStory.isNSFW && !isStoryNSFWConfirmed(currentStory.id) && (
-              <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    confirmStoryNSFW(currentStory.id);
-                  }}
-                  className="px-6 py-3 bg-black/70 hover:bg-black/80 text-white rounded-lg backdrop-blur-sm transition-colors flex items-center gap-2"
-                >
-                  <i className="pi pi-eye" />
-                  Show NSFW content
-                </button>
-              </div>
-            )}
-
-            {/* Navigation buttons */}
-            <div className="absolute left-0 top-0 bottom-0 w-1/3 flex items-center justify-start pl-4">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  prevStory();
-                }}
-                disabled={currentFeedIndex === 0 && currentStoryIndex === 0}
-                className={`p-2 rounded-full ${currentFeedIndex === 0 && currentStoryIndex === 0 ? 'text-white/30' : 'text-white hover:bg-white/10'}`}
-              >
-                <i className="pi pi-chevron-left text-xl" />
-              </button>
-            </div>
-
-            <div className="absolute right-0 top-0 bottom-0 w-1/3 flex items-center justify-end pr-4">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  nextStory();
-                }}
-                disabled={currentFeedIndex === storyFeeds.length - 1 && currentStoryIndex === currentFeed.stories.length - 1}
-                className={`p-2 rounded-full ${currentFeedIndex === storyFeeds.length - 1 && currentStoryIndex === currentFeed.stories.length - 1 ? 'text-white/30' : 'text-white hover:bg-white/10'}`}
-              >
-                <i className="pi pi-chevron-right text-xl" />
-              </button>
-            </div>
-
-            {/* View count - only show to story owner */}
-            {currentStory.viewCount > 0 && user?.id === currentStory.profileId && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setViewersDialogVisible(true);
-                }}
-                className="absolute bottom-6 left-4 z-10 text-white text-sm opacity-80 hover:opacity-100 transition-opacity flex items-center"
-              >
-                <i className="pi pi-eye mr-1" />
-                {currentStory.viewCount}
-              </button>
-            )}
+          <div className="flex gap-2 justify-center">
+            <Button label={t("Close")} className="p-button-text" onClick={onHide} />
+            <Button label={t("TryAgain")} icon="pi pi-refresh" onClick={() => void loadStories()} />
           </div>
         </div>
       </div>
+    );
+  }
+
+  // Empty state
+  if (storyFeeds.length === 0 || !currentStory || !currentFeed) {
+    return (
+      <div
+        className="fixed inset-0 z-[9990] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+        onClick={onHide}
+      >
+        <div
+          className="w-full max-w-sm rounded-2xl border p-6 text-center space-y-4 shadow-2xl"
+          style={{
+            backgroundColor: "var(--bg-secondary)",
+            borderColor: "var(--border)",
+            color: "var(--text)",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            className="w-12 h-12 mx-auto rounded-xl flex items-center justify-center"
+            style={{ backgroundColor: "var(--primary-subtle)", color: "var(--primary)" }}
+          >
+            <i className="pi pi-images text-xl" />
+          </div>
+          <div>
+            <h3 className="text-base font-semibold">{t("NoStoriesTitle")}</h3>
+            <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
+              {initialProfileId || initialStoryFeed ? t("NoStoriesProfile") : t("NoStoriesMoment")}
+            </p>
+          </div>
+          <Button label={t("Close")} onClick={onHide} />
+        </div>
+      </div>
+    );
+  }
+
+  const mediaSrc = currentStory.mediaUrl || currentStory.thumbnailUrl || "";
+  const isVideo =
+    mediaSrc.endsWith(".mp4") || mediaSrc.endsWith(".mov") || mediaSrc.endsWith(".webm");
+  const isBlurred = currentStory.isNSFW && !isStoryNSFWConfirmed(currentStory.id);
+  const isOwner = user?.id === currentStory.profileId;
+
+  return (
+    <div
+      className="fixed inset-0 z-[9990] bg-black/92 backdrop-blur-sm flex items-center justify-center p-0 sm:p-4 touch-none"
+      onClick={onHide}
+    >
+      {/* Desktop close button */}
+      <button
+        type="button"
+        onClick={onHide}
+        className="hidden sm:flex fixed top-4 right-4 z-30 w-10 h-10 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors"
+        aria-label={t("Close")}
+        title={t("Close")}
+      >
+        <i className="pi pi-times text-base" />
+      </button>
+
+      {/* Desktop prev button */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          prevStory();
+        }}
+        disabled={isFirstStory}
+        aria-label={t("Previous")}
+        title={t("Previous")}
+        className={`hidden sm:flex mr-4 w-10 h-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors shrink-0 ${
+          isFirstStory ? "opacity-30 cursor-not-allowed" : "hover:bg-white/20"
+        }`}
+      >
+        <i className="pi pi-chevron-left text-base" />
+      </button>
+
+      {/* Framed 9:16 story card */}
+      <div
+        className="relative w-full h-full sm:w-auto sm:h-[90vh] sm:max-h-[820px] sm:aspect-[9/16] sm:rounded-2xl sm:border sm:border-white/15 bg-black overflow-hidden shadow-2xl flex items-center justify-center"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Story media */}
+        {isVideo ? (
+          <video
+            src={mediaSrc}
+            className={`w-full h-full object-contain transition-all duration-300 ${isBlurred ? "blur-3xl scale-105" : ""}`}
+            autoPlay
+            playsInline
+            muted
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={mediaSrc}
+            alt={currentFeed.profileUsername}
+            className={`w-full h-full object-contain transition-all duration-300 ${isBlurred ? "blur-3xl scale-105" : ""}`}
+          />
+        )}
+
+        {/* Top gradient + progress + header */}
+        <div className="absolute top-0 left-0 right-0 z-20 p-3 pt-3 bg-gradient-to-b from-black/75 via-black/35 to-transparent">
+          {/* Progress bars */}
+          <div className="flex gap-1 mb-3">
+            {currentFeed.stories.map((s, idx) => {
+              const isPast = idx < currentStoryIndex;
+              const isCurrent = idx === currentStoryIndex;
+              return (
+                <div
+                  key={s.id}
+                  className="flex-1 h-1 bg-white/30 rounded-full overflow-hidden"
+                >
+                  <div
+                    key={isCurrent ? `${currentFeedIndex}-${currentStoryIndex}-${autoPlayEnabled}` : s.id}
+                    className={`h-full bg-white rounded-full ${
+                      isCurrent && autoPlayEnabled && !viewersDialogVisible && !isBlurred ? "animate-progress" : ""
+                    }`}
+                    style={{
+                      width: isPast ? "100%" : isCurrent && (!autoPlayEnabled || viewersDialogVisible) ? "50%" : "0%",
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Header row */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onHide();
+                router.push(`/profile/${currentFeed.profileId}`);
+              }}
+              className="flex items-center gap-2.5 min-w-0 text-left group"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={currentFeed.profileAvatarUrl || "/avatar-default.svg"}
+                alt={currentFeed.profileUsername}
+                className="w-9 h-9 rounded-full object-cover border border-white/60 shrink-0 group-hover:scale-105 transition-transform"
+              />
+              <div className="min-w-0 text-white">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-semibold truncate">{currentFeed.profileUsername}</span>
+                  {isViewingArchived && (
+                    <span className="text-[10px] font-medium bg-white/20 px-2 py-0.5 rounded-full shrink-0">
+                      {t("Archived")}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] text-white/75">{formatTimeAgo(currentStory.createdAt)}</div>
+              </div>
+            </button>
+
+            {/* Controls */}
+            <div className="flex items-center gap-1 shrink-0">
+              {isOwner && !isViewingArchived && (
+                <button
+                  type="button"
+                  onClick={handleArchive}
+                  disabled={archiving}
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors disabled:opacity-50"
+                  title={t("ArchiveTitle")}
+                  aria-label={t("ArchiveTitle")}
+                >
+                  <i className={`pi ${archiving ? "pi-spin pi-spinner" : "pi-box"} text-xs`} />
+                </button>
+              )}
+
+              {isOwner && isViewingArchived && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    showToast({
+                      severity: "info",
+                      summary: t("Unarchive"),
+                      detail: t("UnarchiveComingSoon"),
+                    })
+                  }
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+                  title={t("Unarchive")}
+                  aria-label={t("Unarchive")}
+                >
+                  <i className="pi pi-undo text-xs" />
+                </button>
+              )}
+
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={handleDeleteClick}
+                  disabled={deleting}
+                  className="w-8 h-8 rounded-full bg-red-500/75 hover:bg-red-500 text-white flex items-center justify-center transition-colors disabled:opacity-50"
+                  title={t("DeleteTitle")}
+                  aria-label={t("DeleteTitle")}
+                >
+                  <i className={`pi ${deleting ? "pi-spin pi-spinner" : "pi-trash"} text-xs`} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setAutoPlayEnabled((prev) => !prev)}
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+                title={autoPlayEnabled ? t("Pause") : t("Play")}
+                aria-label={autoPlayEnabled ? t("Pause") : t("Play")}
+              >
+                <i className={`pi ${autoPlayEnabled ? "pi-pause" : "pi-play"} text-xs`} />
+              </button>
+
+              <button
+                type="button"
+                onClick={onHide}
+                className="sm:hidden w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+                aria-label={t("Close")}
+                title={t("Close")}
+              >
+                <i className="pi pi-times text-xs" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* NSFW overlay */}
+        {isBlurred && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/45 p-6">
+            <div className="text-center space-y-3 bg-black/65 backdrop-blur-md border border-white/15 rounded-2xl p-5 max-w-xs">
+              <i className="pi pi-eye-slash text-2xl text-white/80" />
+              <div className="text-sm font-semibold text-white">{t("SensitiveContent")}</div>
+              <Button
+                label={t("ShowNSFW")}
+                icon="pi pi-eye"
+                size="small"
+                onClick={() => confirmStoryNSFW(currentStory.id)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Tap zones for mobile/card navigation */}
+        <button
+          type="button"
+          onClick={prevStory}
+          disabled={isFirstStory}
+          aria-label={t("Previous")}
+          className="absolute left-0 top-20 bottom-16 w-1/3 z-10 cursor-pointer disabled:cursor-default bg-transparent border-0"
+        />
+        <button
+          type="button"
+          onClick={nextStory}
+          aria-label={t("Next")}
+          className="absolute right-0 top-20 bottom-16 w-1/3 z-10 cursor-pointer bg-transparent border-0"
+        />
+
+        {/* Bottom bar: view count for story owner */}
+        {isOwner && (
+          <div className="absolute bottom-0 left-0 right-0 z-20 p-4 bg-gradient-to-t from-black/70 to-transparent flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setViewersDialogVisible(true)}
+              className="px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+            >
+              <i className="pi pi-eye text-xs" />
+              <span>
+                {currentStory.viewCount === 1
+                  ? t("ViewCountSingle")
+                  : t("ViewsCount", { count: currentStory.viewCount })}
+              </span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop next button */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          nextStory();
+        }}
+        disabled={isLastStory}
+        aria-label={t("Next")}
+        title={t("Next")}
+        className={`hidden sm:flex ml-4 w-10 h-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors shrink-0 ${
+          isLastStory ? "opacity-30 cursor-not-allowed" : "hover:bg-white/20"
+        }`}
+      >
+        <i className="pi pi-chevron-right text-base" />
+      </button>
 
       {/* Viewers dialog */}
       <StoryViewersDialog
@@ -681,4 +672,3 @@ export default function StoryViewerDialog({
     </div>
   );
 }
-
