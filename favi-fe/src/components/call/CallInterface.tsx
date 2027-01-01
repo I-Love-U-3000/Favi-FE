@@ -18,6 +18,7 @@ export default function CallInterface({
   remoteUserName,
   onEndCall,
 }: CallInterfaceProps) {
+  const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -27,10 +28,16 @@ export default function CallInterface({
 
   // Handle remote stream
   useEffect(() => {
+    if (remoteAudioRef.current && remoteStream) {
+      remoteAudioRef.current.srcObject = remoteStream;
+      remoteAudioRef.current.muted = isSpeakerOff;
+      remoteAudioRef.current.play().catch(() => {});
+    }
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
+      remoteVideoRef.current.play().catch(() => {});
     }
-  }, [remoteStream]);
+  }, [remoteStream, isSpeakerOff]);
 
   // Handle local stream
   useEffect(() => {
@@ -79,10 +86,11 @@ export default function CallInterface({
 
   // Toggle speaker
   const toggleSpeaker = () => {
-    if (remoteVideoRef.current) {
-      remoteVideoRef.current.muted = !remoteVideoRef.current.muted;
-      setIsSpeakerOff(remoteVideoRef.current.muted);
+    const nextMuted = !isSpeakerOff;
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = nextMuted;
     }
+    setIsSpeakerOff(nextMuted);
   };
 
   const isVideoCall = callType === 'video';
@@ -92,6 +100,7 @@ export default function CallInterface({
       className="fixed inset-0 z-[100] bg-black animate-in fade-in duration-300"
       style={{ background: 'linear-gradient(to bottom, #1a1a2e 0%, #16213e 100%)' }}
     >
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
       {/* Main Content */}
       <div className="relative w-full h-full flex flex-col">
         {/* Header */}
@@ -116,6 +125,7 @@ export default function CallInterface({
               ref={remoteVideoRef}
               autoPlay
               playsInline
+              muted
               className="w-full h-full object-cover"
             />
           ) : (

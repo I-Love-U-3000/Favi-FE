@@ -20,6 +20,7 @@ import { useCall } from './CallProvider';
 export default function GlobalActiveCallInterface() {
   const { isActiveCall, activeCallInfo, remoteStream, localStream, endCall, connectionStatus } = useCall();
 
+  const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -48,19 +49,30 @@ export default function GlobalActiveCallInterface() {
     }
   }, [position]);
 
-  // Handle remote stream
+  // Always attach remote stream to persistent audio element (works for audio calls, video calls, and minimized mode)
+  useEffect(() => {
+    if (remoteAudioRef.current && remoteStream) {
+      remoteAudioRef.current.srcObject = remoteStream;
+      remoteAudioRef.current.muted = isSpeakerOff;
+      remoteAudioRef.current.play().catch(() => {});
+    }
+  }, [remoteStream, isActiveCall, isSpeakerOff]);
+
+  // Attach remote stream to video element (re-runs when restoring from minimized mode)
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
+      remoteVideoRef.current.play().catch(() => {});
     }
-  }, [remoteStream]);
+  }, [remoteStream, isActiveCall, windowMode]);
 
-  // Handle local stream
+  // Attach local stream to video element (re-runs when restoring from minimized mode or re-enabling camera)
   useEffect(() => {
     if (localVideoRef.current && localStream) {
       localVideoRef.current.srcObject = localStream;
+      localVideoRef.current.play().catch(() => {});
     }
-  }, [localStream]);
+  }, [localStream, isActiveCall, windowMode, isVideoOff]);
 
   // Track elapsed time
   useEffect(() => {
@@ -160,15 +172,23 @@ export default function GlobalActiveCallInterface() {
 
   // Toggle speaker
   const toggleSpeaker = () => {
-    if (remoteVideoRef.current) {
-      remoteVideoRef.current.muted = !remoteVideoRef.current.muted;
-      setIsSpeakerOff(remoteVideoRef.current.muted);
+    const nextMuted = !isSpeakerOff;
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = nextMuted;
     }
+    setIsSpeakerOff(nextMuted);
   };
+
+  // Persistent hidden audio element so sound plays across audio/video calls and minimized mode
+  const persistentAudioElement = (
+    <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+  );
 
   // MINIMIZED PILL MODE
   if (windowMode === 'minimized') {
     return (
+      <>
+      {persistentAudioElement}
       <div
         ref={containerRef}
         onPointerDown={handlePointerDown}
@@ -215,6 +235,7 @@ export default function GlobalActiveCallInterface() {
           <PhoneOff className="w-3.5 h-3.5" />
         </button>
       </div>
+      </>
     );
   }
 
@@ -222,6 +243,8 @@ export default function GlobalActiveCallInterface() {
   const isFullscreen = windowMode === 'fullscreen';
 
   return (
+    <>
+    {persistentAudioElement}
     <div
       ref={containerRef}
       style={
@@ -292,6 +315,7 @@ export default function GlobalActiveCallInterface() {
                 ref={remoteVideoRef}
                 autoPlay
                 playsInline
+                muted
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -394,5 +418,6 @@ export default function GlobalActiveCallInterface() {
         </button>
       </div>
     </div>
+    </>
   );
 }
