@@ -163,6 +163,7 @@ function ActionButtons({
 }
 
 function MoreMenuButton({ isOwner }: { isOwner?: boolean }) {
+  const t = useTranslations("ProfilePage");
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const router = useRouter();
@@ -190,29 +191,48 @@ function MoreMenuButton({ isOwner }: { isOwner?: boolean }) {
     const list: { key: string; label: string; icon: string }[] = [];
     if (isOwner) {
       list.push(
-        { key: "archive", label: "Kho lưu trữ", icon: "pi pi-box" },
-        { key: "trash", label: "Thùng rác", icon: "pi pi-trash" }
+        { key: "archive", label: t("Archive"), icon: "pi pi-box" },
+        { key: "trash", label: t("RecycleBin"), icon: "pi pi-trash" }
       );
     }
     return list;
-  }, [isOwner]);
+  }, [isOwner, t]);
 
   if (options.length === 0) return null;
 
   return (
     <div className="relative" ref={wrapperRef}>
-      <Button icon="pi pi-ellipsis-h" className="p-button-text" aria-label="More options" onClick={() => setOpen(v => !v)} />
+      <Button
+        icon="pi pi-ellipsis-h"
+        className="p-button-text"
+        aria-label={t("MoreOptions")}
+        onClick={() => setOpen(v => !v)}
+      />
       {open && (
-        <div className="absolute right-0 mt-2 z-20 w-48 overflow-hidden rounded-xl border bg-white shadow-lg dark:bg-neutral-900 text-sm">
+        <div
+          className="absolute right-0 mt-2 z-20 w-52 overflow-hidden rounded-xl border shadow-lg text-sm"
+          style={{
+            backgroundColor: "var(--bg-secondary)",
+            borderColor: "var(--border)",
+            color: "var(--text)",
+          }}
+        >
           {options.map(option => (
             <button
               key={option.key}
               type="button"
-              className="flex items-center gap-3 w-full px-4 py-3 text-left hover:bg-black/5 dark:hover:bg-white/10"
+              className="flex items-center gap-3 w-full px-4 py-3 text-left transition-colors"
+              style={{ color: "var(--text)" }}
+              onMouseEnter={e => {
+                e.currentTarget.style.backgroundColor = "var(--bg-hover)";
+              }}
+              onMouseLeave={e => {
+                e.currentTarget.style.backgroundColor = "transparent";
+              }}
               onClick={() => handleAction(option.key)}
             >
-              <i className={`${option.icon} text-gray-500 dark:text-gray-400`} />
-              {option.label}
+              <i className={option.icon} style={{ color: "var(--text-secondary)" }} />
+              <span>{option.label}</span>
             </button>
           ))}
         </div>
