@@ -6,7 +6,7 @@ import storyAPI from "@/lib/api/storyAPI";
 import type { StoryFeedResponse } from "@/types";
 import { useTranslations } from "next-intl";
 import StoryViewerDialog from "@/components/StoryViewerDialog";
-import StoryCreateDialog from "@/components/StoryCreateDialog";
+import StoryDialog from "@/components/StoryDialog";
 import {
   getHomeStoriesCache,
   updateHomeStoriesCache,
@@ -168,21 +168,22 @@ export default function StoryFeedStrip() {
           <div className="flex flex-col items-center justify-center py-4 px-2 text-center text-sm gap-2" style={{ color: "var(--text-secondary)" }}>
             <div className="flex items-center">
               <i className="pi pi-image text-2xl mr-2 opacity-50" />
-              <span className="opacity-70">No stories to show</span>
+              <span className="opacity-70">{tStoryFeed("Empty")}</span>
             </div>
             <button
               onClick={() => setCreateDialogOpen(true)}
-              className="px-4 py-1.5 rounded-full bg-sky-500 hover:bg-sky-600 text-white text-xs font-medium transition-colors flex items-center gap-1.5"
+              className="px-4 py-1.5 rounded-full text-white text-xs font-medium transition-colors flex items-center gap-1.5"
+              style={{ backgroundColor: "var(--primary)" }}
             >
               <i className="pi pi-plus" />
-              Add your story
+              {tStoryFeed("AddStory")}
             </button>
           </div>
         </div>
-        <StoryCreateDialog
+        <StoryDialog
           visible={createDialogOpen}
           onHide={() => setCreateDialogOpen(false)}
-          onStoryCreated={() => {
+          onSuccess={() => {
             setCreateDialogOpen(false);
             // Trigger a refresh by setting loading and clearing stories
             setLoading(true);

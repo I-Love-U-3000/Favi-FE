@@ -2,9 +2,11 @@
 
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import Cropper, { Area } from 'react-easy-crop';
+import { useTranslations } from 'next-intl';
 
 import postAPI from '@/lib/api/postAPI';
 import { useAuth } from '@/components/AuthProvider';
+import { useOverlay } from '@/components/RootProvider';
 import { PrivacyLevel, PostResponse } from '@/types';
 
 import { Dialog } from 'primereact/dialog';
@@ -22,13 +24,8 @@ interface SelectedPlace {
 interface InstagramPostDialogProps {
   visible: boolean;
   onHide: () => void;
+  onSuccess?: (post: PostResponse) => void;
 }
-
-const PRIVACY_OPTIONS = [
-  { value: PrivacyLevel.Public, label: 'Public', description: 'Anyone can view' },
-  { value: PrivacyLevel.Followers, label: 'Followers', description: 'Only followers can view' },
-  { value: PrivacyLevel.Private, label: 'Private', description: 'Only you can view' },
-];
 
 type Step = 1 | 2 | 3;
 type AspectKey = 'square' | 'portrait' | 'landscape';
@@ -42,7 +39,7 @@ const ASPECTS: Record<AspectKey, number> = {
 const MAX_TARGET_BYTES = 50 * 1024 * 1024;
 const MAX_DIMENSION = 4000;
 
-/** ------------ Image helpers (preview + compress) ------------ */
+/** ------------ Image helpers (preview + crop export + compress) ------------ */
 function createImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -53,18 +50,14 @@ function createImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
-/** tạo preview cropped (dataURL) từ ảnh gốc + vùng crop */
-async function getCroppedPreviewDataUrl(imageSrc: string, cropPixels: Area, quality = 0.92): Promise<string> {
+async function getCroppedCanvas(imageSrc: string, cropPixels: Area): Promise<HTMLCanvasElement | null> {
   const image = await createImage(imageSrc);
-
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(cropPixels.width));
   canvas.height = Math.max(1, Math.round(cropPixels.height));
-
   const ctx = canvas.getContext('2d');
-  if (!ctx) return imageSrc;
+  if (!ctx) return null;
 
-  // draw crop area
   ctx.drawImage(
     image,
     cropPixels.x,
@@ -76,15 +69,35 @@ async function getCroppedPreviewDataUrl(imageSrc: string, cropPixels: Area, qual
     canvas.width,
     canvas.height
   );
+  return canvas;
+}
 
+async function getCroppedPreviewDataUrl(imageSrc: string, cropPixels: Area, quality = 0.92): Promise<string> {
+  const canvas = await getCroppedCanvas(imageSrc, cropPixels);
+  if (!canvas) return imageSrc;
   return canvas.toDataURL('image/jpeg', quality);
+}
+
+async function getCroppedFile(imageSrc: string, cropPixels: Area, originalName: string, quality = 0.92): Promise<File | null> {
+  const canvas = await getCroppedCanvas(imageSrc, cropPixels);
+  if (!canvas) return null;
+  const baseName = originalName.replace(/\.[^/.]+$/, '');
+  return new Promise<File | null>((resolve) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return resolve(null);
+        resolve(new File([blob], `${baseName}_cropped.jpg`, { type: 'image/jpeg' }));
+      },
+      'image/jpeg',
+      quality
+    );
+  });
 }
 
 async function loadImage(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   try {
-    const img = await createImage(url);
-    return img;
+    return await createImage(url);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -95,7 +108,6 @@ async function compressIfNeeded(file: File): Promise<File> {
 
   try {
     const img = await loadImage(file);
-
     const scaleBySize = Math.sqrt(MAX_TARGET_BYTES / file.size);
     const scaleByDim = Math.min(1, MAX_DIMENSION / Math.max(img.width, img.height));
     const scale = Math.min(scaleBySize, scaleByDim, 1);
@@ -114,10 +126,11 @@ async function compressIfNeeded(file: File): Promise<File> {
       canvas.toBlob(
         (blob) => {
           if (!blob) return resolve(file);
-          const next = new File([blob], file.name.replace(/\.[^/.]+$/, '_scaled.jpg'), {
-            type: blob.type || 'image/jpeg',
-          });
-          resolve(next);
+          resolve(
+            new File([blob], file.name.replace(/\.[^/.]+$/, '_scaled.jpg'), {
+              type: blob.type || 'image/jpeg',
+            })
+          );
         },
         'image/jpeg',
         0.9
@@ -129,21 +142,24 @@ async function compressIfNeeded(file: File): Promise<File> {
 }
 
 async function processFiles(files: FileList | File[]): Promise<File[]> {
-  const arr = Array.from(files);
+  const arr = Array.from(files).filter((f) => f.type.startsWith('image/'));
   const processed: File[] = [];
   for (const f of arr) processed.push(await compressIfNeeded(f));
   return processed;
 }
 
 /** ------------ Component ------------ */
-const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHide }) => {
+const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHide, onSuccess }) => {
   const { requireAuth } = useAuth();
+  const { showToast } = useOverlay();
+  const t = useTranslations('PostDialog');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<Step>(1);
   const [media, setMedia] = useState<File[]>([]);
   const [mediaPreviewUrls, setMediaPreviewUrls] = useState<string[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
 
   // Crop states
   const [activeIndex, setActiveIndex] = useState(0);
@@ -163,14 +179,23 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
 
   // UI states
   const [uploading, setUploading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [lightboxActive, setLightboxActive] = useState(false);
   const [lightboxActiveIndex, setLightboxActiveIndex] = useState(0);
+
+  const privacyOptions = useMemo(
+    () => [
+      { value: PrivacyLevel.Public, icon: 'pi pi-globe', label: t('Public'), description: t('PublicDescription') },
+      { value: PrivacyLevel.Followers, icon: 'pi pi-users', label: t('Followers'), description: t('FollowersDescription') },
+      { value: PrivacyLevel.Private, icon: 'pi pi-lock', label: t('Private'), description: t('PrivateDescription') },
+    ],
+    [t]
+  );
 
   // Build object URLs
   useEffect(() => {
     const urls = media.map((file) => URL.createObjectURL(file));
     setMediaPreviewUrls(urls);
-
     return () => {
       urls.forEach((u) => URL.revokeObjectURL(u));
     };
@@ -181,6 +206,7 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
     setMedia([]);
     setMediaPreviewUrls([]);
     setActiveIndex(0);
+    setIsDragging(false);
 
     setAspectKey('square');
     setCrop({ x: 0, y: 0 });
@@ -194,73 +220,104 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
     setPrivacyLevel(PrivacyLevel.Public);
     setSelectedPlace(null);
 
+    setFormError(null);
+    setUploading(false);
     setLightboxActive(false);
     setLightboxActiveIndex(0);
 
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
 
+  const handleClose = () => {
+    resetAll();
+    onHide();
+  };
+
   const triggerFilePicker = () => fileInputRef.current?.click();
+
+  const addSelectedFiles = async (files: FileList | File[]) => {
+    const raw = Array.from(files);
+    const hasInvalid = raw.some((f) => !f.type.startsWith('image/'));
+    if (hasInvalid) {
+      setFormError(t('ValidationImageOnly'));
+    } else {
+      setFormError(null);
+    }
+
+    const newFiles = await processFiles(raw);
+    if (newFiles.length === 0) return;
+
+    setMedia((prev) => [...prev, ...newFiles]);
+    setStep(2);
+  };
 
   const onFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
     if (!files || files.length === 0) return;
-
-    const newFiles = await processFiles(files);
-    if (newFiles.length === 0) return;
-
-    setMedia((prev) => [...prev, ...newFiles]);
-    // chuyển luôn sang crop step kiểu IG
-    setStep(2);
+    await addSelectedFiles(files);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
   };
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    setIsDragging(false);
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
-
-    const newFiles = await processFiles(files);
-    if (newFiles.length === 0) return;
-
-    setMedia((prev) => [...prev, ...newFiles]);
-    setStep(2);
+    await addSelectedFiles(files);
   };
 
   const removeMediaAt = (idx: number) => {
+    const remaining = media.length - 1;
     setMedia((prev) => prev.filter((_, i) => i !== idx));
 
-    // cleanup crop data
+    // Re-index crop maps so remaining images keep their crops
     setCropPixelsByIndex((prev) => {
-      const next = { ...prev };
-      delete next[idx];
+      const next: Record<number, Area> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        const ki = Number(k);
+        if (ki < idx) next[ki] = v;
+        else if (ki > idx) next[ki - 1] = v;
+      });
       return next;
     });
     setCroppedPreviewByIndex((prev) => {
-      const next = { ...prev };
-      delete next[idx];
+      const next: Record<number, string> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        const ki = Number(k);
+        if (ki < idx) next[ki] = v;
+        else if (ki > idx) next[ki - 1] = v;
+      });
       return next;
     });
 
-    // adjust active index safely
-    setActiveIndex((cur) => {
-      const nextCount = media.length - 1;
-      if (nextCount <= 0) return 0;
-      return Math.min(cur, nextCount - 1);
-    });
+    if (remaining <= 0) {
+      setActiveIndex(0);
+      setStep(1);
+    } else {
+      setActiveIndex((cur) => Math.min(cur, remaining - 1));
+    }
   };
 
-  // crop callbacks
-  const onCropComplete = useCallback((_area: Area, areaPixels: Area) => {
-    setCropPixelsByIndex((prev) => ({ ...prev, [activeIndex]: areaPixels }));
-  }, [activeIndex]);
+  const onCropComplete = useCallback(
+    (_area: Area, areaPixels: Area) => {
+      setCropPixelsByIndex((prev) => ({ ...prev, [activeIndex]: areaPixels }));
+    },
+    [activeIndex]
+  );
 
-  // apply crop -> generate preview (dataURL) for current image
   const applyCropForCurrent = useCallback(async () => {
     const src = mediaPreviewUrls[activeIndex];
     const pixels = cropPixelsByIndex[activeIndex];
@@ -270,39 +327,40 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
     setCroppedPreviewByIndex((prev) => ({ ...prev, [activeIndex]: dataUrl }));
   }, [activeIndex, cropPixelsByIndex, mediaPreviewUrls]);
 
-  // Lightbox should show ORIGINAL (đúng yêu cầu “nhấn vào xem kích thước gốc”)
   const openLightboxOriginal = (idx: number) => {
     setLightboxActiveIndex(idx);
     setLightboxActive(true);
   };
 
-  const closeLightbox = () => setLightboxActive(false);
-
-  // In details step, show CROPPED preview if exists, else original
   const displayUrls = useMemo(() => {
     return media.map((_, idx) => croppedPreviewByIndex[idx] || mediaPreviewUrls[idx] || '');
   }, [media, mediaPreviewUrls, croppedPreviewByIndex]);
 
   const goNextFromCrop = async () => {
-    // đảm bảo preview của ảnh hiện tại đã có (để UI thấy “đã crop”)
     await applyCropForCurrent();
     setStep(3);
   };
 
-  const goBackFromCrop = () => setStep(1);
-  const goBackFromDetails = () => setStep(2);
-
   const sharePostSafe = async () => {
-    if (!requireAuth()) return;
+    if (!requireAuth()) {
+      showToast({
+        severity: 'warn',
+        summary: t('ErrorTitle'),
+        detail: t('AuthRequired'),
+      });
+      return;
+    }
     if (uploading) return;
 
-    const cleanedTags = (tags || []).map((t) => t.trim()).filter(Boolean);
+    const cleanedTags = (tags || []).map((tItem) => tItem.trim()).filter(Boolean);
     const trimmedCaption = caption.trim();
 
     if (!trimmedCaption && cleanedTags.length === 0) {
-      alert('Bài viết cần có caption hoặc ít nhất 1 tag.');
+      setFormError(t('ValidationEmpty'));
       return;
     }
+
+    setFormError(null);
 
     const location =
       selectedPlace && selectedPlace.coordinates
@@ -331,153 +389,163 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
         if (location.longitude != null) form.append('Location.Longitude', String(location.longitude));
       }
 
-      // ✅ gửi ảnh gốc
-      media.forEach((file) => form.append('mediaFiles', file));
-
-      // (Tuỳ chọn) nếu sau này bạn muốn backend lưu “crop meta” để render feed giống IG:
-      // form.append('CropMeta', JSON.stringify({ aspectKey, cropPixelsByIndex }))
-      // -> backend dùng meta để generate thumbnail / store for client crop.
-      // Hiện tại bạn muốn chỉ FE preview, thì không cần.
+      // Upload cropped version when the user adjusted the crop, otherwise original
+      for (let i = 0; i < media.length; i++) {
+        const originalFile = media[i];
+        const pixels = cropPixelsByIndex[i];
+        const src = mediaPreviewUrls[i];
+        if (pixels && src) {
+          const cropped = await getCroppedFile(src, pixels, originalFile.name);
+          form.append('mediaFiles', cropped || originalFile);
+        } else {
+          form.append('mediaFiles', originalFile);
+        }
+      }
 
       created = await postAPI.create(form);
 
-      resetAll();
-      onHide();
-      alert('Bài viết đã được đăng!');
+      showToast({
+        severity: 'success',
+        summary: t('SuccessTitle'),
+        detail: t('Success'),
+      });
+      onSuccess?.(created);
+      handleClose();
     } catch (e: any) {
       if (created?.id) {
-        try { await postAPI.delete(created.id); } catch {}
+        try {
+          await postAPI.delete(created.id);
+        } catch {}
       }
-      alert(e?.error || e?.message || 'Đăng bài thất bại');
+      const message = e?.error || e?.message || t('Error');
+      setFormError(message);
+      showToast({
+        severity: 'error',
+        summary: t('ErrorTitle'),
+        detail: message,
+      });
     } finally {
       setUploading(false);
     }
   };
 
-  /** ------------ UI templates ------------ */
-  const lightboxItemTemplate = (item: { url?: string; name?: string }) => (
-    <img
-      src={item.url || ''}
-      alt={item.name || ''}
-      style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-    />
-  );
+  const stepTitle = step === 1 ? t('Title') : step === 2 ? t('StepCrop') : t('StepDetails');
+  const stepSubtitle = t('Subtitle');
 
-  const lightboxThumbnailTemplate = (item: { url?: string; name?: string }) => (
-    <img
-      src={item.url || ''}
-      alt={item.name || ''}
-      style={{ width: '80px', height: '80px', objectFit: 'cover' }}
-    />
-  );
-
-  const HeaderBar = () => (
-    <div className="flex items-center justify-between w-full">
-      <style>{`.post-back-btn:hover { background-color: var(--bg) !important; }`}</style>
-      <div className="flex items-center gap-2">
-        {step === 1 ? (
-          <span className="font-semibold" style={{ color: 'var(--text)' }}>Tạo bài đăng</span>
-        ) : step === 2 ? (
+  const headerNode = (
+    <div className="flex items-center justify-between w-full gap-3 pr-2">
+      <div className="flex items-center gap-2.5 min-w-0">
+        {step > 1 ? (
           <button
             type="button"
-            className="px-2 py-1 rounded post-back-btn transition-colors"
+            className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors hover:bg-black/5 dark:hover:bg-white/10"
             style={{ color: 'var(--text)' }}
-            onClick={goBackFromCrop}
+            onClick={() => setStep(step === 2 ? 1 : 2)}
+            aria-label={t('Back')}
+            disabled={uploading}
           >
-            ←
+            <i className="pi pi-arrow-left text-sm" />
           </button>
         ) : (
-          <button
-            type="button"
-            className="px-2 py-1 rounded post-back-btn transition-colors"
-            style={{ color: 'var(--text)' }}
-            onClick={goBackFromDetails}
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
+            style={{ backgroundColor: 'var(--primary)' }}
           >
-            ←
-          </button>
+            <i className="pi pi-image text-sm" />
+          </div>
         )}
-        <span className="font-semibold" style={{ color: 'var(--text)' }}>
-          {step === 1 ? '' : step === 2 ? 'Crop' : 'Chi tiết'}
-        </span>
+        <div className="min-w-0">
+          <h3 className="text-base font-semibold truncate" style={{ color: 'var(--text)' }}>
+            {stepTitle}
+          </h3>
+          <p className="text-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+            {stepSubtitle}
+          </p>
+        </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        {step === 2 && (
-          <>
-            <div className="hidden sm:flex gap-1">
-              {(['square', 'portrait', 'landscape'] as AspectKey[]).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setAspectKey(k)}
-                  className="px-3 py-1 rounded-full border text-sm"
-                  style={{
-                    borderColor: aspectKey === k ? 'var(--primary)' : 'var(--border)',
-                    backgroundColor: aspectKey === k
-                      ? (('var(--primary-color)' as any)?.replace?.(')', ', 0.1)') || 'rgba(59,130,246,0.1)')
-                      : 'transparent',
-                  }}
-                >
-                  {k === 'square' ? '1:1' : k === 'portrait' ? '4:5' : '16:9'}
-                </button>
-              ))}
-            </div>
-
-            <Button
-              label="Tiếp"
-              className="p-button-text"
-              onClick={goNextFromCrop}
-              disabled={media.length === 0}
-            />
-          </>
-        )}
-
-        {step === 3 && (
-          <Button
-            label={uploading ? 'Đang đăng...' : 'Chia sẻ'}
-            className="p-button-text"
-            onClick={sharePostSafe}
-            disabled={uploading}
+      {/* Step indicators */}
+      <div className="hidden sm:flex items-center gap-1.5 text-xs">
+        {([1, 2, 3] as Step[]).map((s) => (
+          <span
+            key={s}
+            className="w-6 h-1.5 rounded-full transition-colors"
+            style={{
+              backgroundColor: s <= step ? 'var(--primary)' : 'var(--border)',
+            }}
           />
-        )}
+        ))}
+      </div>
 
+      <div className="flex items-center gap-2 shrink-0">
         {step === 1 && (
           <Button
-            label="Tiếp"
+            label={t('Next')}
+            icon="pi pi-arrow-right"
+            iconPos="right"
+            size="small"
             className="p-button-text"
-            onClick={() => media.length > 0 ? setStep(2) : null}
+            onClick={() => (media.length > 0 ? setStep(2) : setStep(3))}
+          />
+        )}
+        {step === 2 && (
+          <Button
+            label={t('Next')}
+            icon="pi pi-arrow-right"
+            iconPos="right"
+            size="small"
+            onClick={goNextFromCrop}
             disabled={media.length === 0}
+          />
+        )}
+        {step === 3 && (
+          <Button
+            label={uploading ? t('Sharing') : t('Share')}
+            icon={uploading ? 'pi pi-spin pi-spinner' : 'pi pi-send'}
+            size="small"
+            onClick={sharePostSafe}
+            disabled={uploading}
           />
         )}
       </div>
     </div>
   );
 
+  const lightboxItemTemplate = (item: { url?: string; name?: string }) => (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={item.url || ''} alt={item.name || ''} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+  );
+
+  const lightboxThumbnailTemplate = (item: { url?: string; name?: string }) => (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={item.url || ''} alt={item.name || ''} style={{ width: '80px', height: '80px', objectFit: 'cover' }} />
+  );
+
   return (
     <Dialog
       visible={visible}
-      onHide={() => {
-        resetAll();
-        onHide();
-      }}
-      header={<HeaderBar />}
-      style={{ width: '95vw', maxWidth: '980px', height: '90vh', maxHeight: '820px' }}
-      className="rounded-xl overflow-hidden glass"
-      contentClassName="!p-0"
-      headerClassName="!py-2 !px-3 border-b border-white/10 dark:border-white/5"
+      onHide={handleClose}
+      header={headerNode}
+      modal
+      style={{ width: '95vw', maxWidth: '960px', height: '88vh', maxHeight: '800px' }}
+      className="rounded-2xl overflow-hidden shadow-2xl"
+      contentClassName="!p-0 flex flex-col overflow-hidden"
     >
-      {/* Soft highlight layer to make the glass feel deeper */}
-      <div
-        className="pointer-events-none absolute inset-0 rounded-xl"
-        style={{
-          background:
-            "linear-gradient(135deg, rgba(255,255,255,0.18), rgba(255,255,255,0.06))",
-        }}
-      />
-      {/* progress bar */}
+      {/* Upload progress bar */}
       {uploading && (
-        <div className="w-full h-1 relative overflow-hidden" style={{ backgroundColor: 'var(--border)' }}>
-          <div className="absolute top-0 left-0 h-full animate-pulse" style={{ width: '100%', backgroundColor: 'var(--primary)' }} />
+        <div className="w-full h-1 relative overflow-hidden shrink-0" style={{ backgroundColor: 'var(--border)' }}>
+          <div className="absolute top-0 left-0 h-full animate-pulse w-full" style={{ backgroundColor: 'var(--primary)' }} />
+        </div>
+      )}
+
+      {/* Inline error banner */}
+      {formError && (
+        <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 text-sm flex items-center gap-2 shrink-0">
+          <i className="pi pi-exclamation-circle shrink-0" />
+          <span className="flex-1">{formError}</span>
+          <button type="button" onClick={() => setFormError(null)} className="opacity-70 hover:opacity-100">
+            <i className="pi pi-times text-xs" />
+          </button>
         </div>
       )}
 
@@ -487,85 +555,122 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
         accept="image/*"
         multiple
         onChange={onFileSelect}
-        style={{ display: 'none' }}
+        className="hidden"
       />
 
-      {/* STEP 1: pick media */}
+      {/* STEP 1: Pick media */}
       {step === 1 && (
-        <div className="h-[calc(90vh-60px)] flex flex-col">
-          <div className="flex-1 flex items-center justify-center p-6">
-            {media.length === 0 ? (
-              <div
-                className="w-full max-w-xl border-2 border-dashed rounded-xl h-[420px] flex items-center justify-center"
-                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-secondary, #fff)' }}
-                onDragOver={handleDragOver}
-                onDrop={handleDrop}
-              >
-                <div className="text-center space-y-3" style={{ color: 'var(--text-secondary)' }}>
-                  <div className="text-xl font-semibold" style={{ color: 'var(--text)' }}>
-                    Kéo thả ảnh vào đây
-                  </div>
-                  <div className="text-sm">Hoặc chọn từ máy</div>
-                  <Button label="Chọn ảnh" icon="pi pi-plus" onClick={triggerFilePicker} />
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-6 overflow-y-auto">
+          {media.length === 0 ? (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={triggerFilePicker}
+              onKeyDown={(e) => e.key === 'Enter' && triggerFilePicker()}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className="w-full max-w-xl border-2 border-dashed rounded-2xl h-[380px] flex items-center justify-center cursor-pointer transition-colors"
+              style={{
+                borderColor: isDragging ? 'var(--primary)' : 'var(--border)',
+                backgroundColor: isDragging ? 'var(--primary-subtle)' : 'var(--bg)',
+              }}
+            >
+              <div className="text-center space-y-3 px-6" style={{ color: 'var(--text-secondary)' }}>
+                <div
+                  className="w-16 h-16 mx-auto rounded-2xl flex items-center justify-center"
+                  style={{ backgroundColor: 'var(--primary-subtle)', color: 'var(--primary)' }}
+                >
+                  <i className="pi pi-images text-3xl" />
+                </div>
+                <div className="text-lg font-semibold" style={{ color: 'var(--text)' }}>
+                  {t('DragDrop')}
+                </div>
+                <div className="text-sm">{t('OrSelect')}</div>
+                <div className="pt-2">
+                  <Button
+                    label={t('ChoosePhotos')}
+                    icon="pi pi-plus"
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerFilePicker();
+                    }}
+                  />
                 </div>
               </div>
-            ) : (
-              <div className="w-full max-w-2xl">
-                <div className="flex flex-row overflow-x-auto gap-0 border rounded-xl overflow-hidden shadow-sm" style={{ borderColor: 'var(--border)' }}>
-                  {media.map((f, idx) => (
-                    <div
-                      key={idx}
-                      className="relative group shrink-0 w-44 h-44 overflow-hidden border-r last:border-r-0 cursor-pointer"
-                      style={{ borderColor: 'var(--border)' }}
-                      onClick={() => {
-                        setActiveIndex(idx);
-                        setStep(2);
-                      }}
-                    >
-                      <img src={mediaPreviewUrls[idx]} alt={f.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                      <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      {/* Individual delete button */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeMediaAt(idx);
-                        }}
-                        className="absolute top-2 right-2 w-7 h-7 rounded-full bg-red-600/90 text-white hover:bg-red-600 grid place-items-center shadow-md transition-transform hover:scale-110"
-                        title="Xoá ảnh này"
-                      >
-                        <i className="pi pi-times text-xs" />
-                      </button>
-                      <div className="absolute bottom-2 left-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <span className="bg-black/60 text-white text-xs px-2 py-0.5 rounded-full">Chỉnh sửa</span>
-                      </div>
-                    </div>
-                  ))}
+            </div>
+          ) : (
+            <div className="w-full max-w-2xl space-y-4">
+              <div className="flex items-center justify-between text-sm" style={{ color: 'var(--text-secondary)' }}>
+                <span>{t('SelectedCount', { count: media.length })}</span>
+                <div className="flex gap-2">
+                  <Button label={t('AddPhotos')} icon="pi pi-plus" size="small" outlined onClick={triggerFilePicker} />
+                  <Button
+                    label={t('ClearAll')}
+                    icon="pi pi-trash"
+                    size="small"
+                    className="p-button-danger p-button-text"
+                    onClick={() => {
+                      setMedia([]);
+                      setCropPixelsByIndex({});
+                      setCroppedPreviewByIndex({});
+                    }}
+                  />
                 </div>
+              </div>
 
-                <div className="mt-4 flex gap-2 justify-end">
-                  <Button label="Thêm ảnh" icon="pi pi-plus" onClick={triggerFilePicker} />
-                  <Button label="Bỏ hết" icon="pi pi-trash" className="p-button-danger p-button-text" onClick={() => setMedia([])} />
-                </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                {media.map((f, idx) => (
+                  <div
+                    key={`${f.name}-${idx}`}
+                    className="relative group aspect-square rounded-xl overflow-hidden border cursor-pointer"
+                    style={{ borderColor: 'var(--border)' }}
+                    onClick={() => {
+                      setActiveIndex(idx);
+                      setStep(2);
+                    }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={mediaPreviewUrls[idx]}
+                      alt={f.name}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-2">
+                      <span className="bg-black/70 text-white text-xs px-2 py-0.5 rounded-full">
+                        {t('ClickToEdit')}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeMediaAt(idx);
+                      }}
+                      className="absolute top-2 right-2 w-7 h-7 rounded-full bg-red-600/90 text-white hover:bg-red-600 grid place-items-center shadow-md transition-transform hover:scale-110"
+                      title={t('RemovePhoto')}
+                      aria-label={t('RemovePhoto')}
+                    >
+                      <i className="pi pi-times text-xs" />
+                    </button>
+                  </div>
+                ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* STEP 2: crop */}
+      {/* STEP 2: Crop */}
       {step === 2 && (
-        <div className="h-[calc(90vh-60px)] grid grid-cols-1 lg:grid-cols-[1fr_280px] overflow-hidden">
-          {/* left: crop area */}
-          <div className="relative bg-black flex flex-col justify-between overflow-hidden h-full">
-            {/* fixed “IG-like” crop frame */}
-            <div className="relative flex-1 w-full flex items-center justify-center p-4 pb-24 overflow-hidden">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_280px] overflow-hidden">
+          {/* Left: crop area */}
+          <div className="relative bg-black flex flex-col justify-between overflow-hidden min-h-[320px]">
+            <div className="relative flex-1 w-full flex items-center justify-center p-4 overflow-hidden">
               <div
                 className="relative w-full max-w-[560px] max-h-full"
-                style={{
-                  aspectRatio: ASPECTS[aspectKey],
-                  maxHeight: 'calc(100% - 10px)',
-                }}
+                style={{ aspectRatio: ASPECTS[aspectKey], maxHeight: '100%' }}
               >
                 {mediaPreviewUrls[activeIndex] && (
                   <Cropper
@@ -583,29 +688,28 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
               </div>
             </div>
 
-            {/* bottom thumbnails strip */}
+            {/* Bottom thumbnails strip */}
             <div className="p-3 bg-black/75 backdrop-blur-sm border-t border-white/10 z-10">
               <div className="flex items-center gap-2 overflow-x-auto">
                 {media.map((f, idx) => (
-                  <div
-                    key={idx}
-                    className="relative shrink-0 group"
-                  >
+                  <div key={`${f.name}-${idx}`} className="relative shrink-0 group">
                     <button
                       type="button"
                       onClick={async () => {
-                        // lưu crop preview cho ảnh hiện tại trước khi chuyển
                         await applyCropForCurrent();
                         setActiveIndex(idx);
                         setCrop({ x: 0, y: 0 });
                         setZoom(1);
                       }}
-                      className={`relative w-16 h-16 rounded-lg overflow-hidden border block ${idx === activeIndex ? 'border-blue-500 ring-2 ring-blue-500/50' : 'border-transparent'}`}
+                      className={`relative w-14 h-14 rounded-lg overflow-hidden border-2 block transition-all ${
+                        idx === activeIndex ? 'ring-2 ring-white/40' : 'border-transparent opacity-75 hover:opacity-100'
+                      }`}
+                      style={{ borderColor: idx === activeIndex ? 'var(--primary)' : 'transparent' }}
                       title={f.name}
                     >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={mediaPreviewUrls[idx]} alt={f.name} className="w-full h-full object-cover" />
                     </button>
-                    {/* Delete button on thumbnail */}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -613,7 +717,8 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
                         removeMediaAt(idx);
                       }}
                       className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 text-white grid place-items-center opacity-0 group-hover:opacity-100 hover:scale-110 transition-all shadow-md"
-                      title="Xoá ảnh"
+                      title={t('RemovePhoto')}
+                      aria-label={t('RemovePhoto')}
                     >
                       <i className="pi pi-times text-[10px]" />
                     </button>
@@ -623,8 +728,9 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
                 <button
                   type="button"
                   onClick={triggerFilePicker}
-                  className="w-16 h-16 rounded-lg border border-dashed border-white/40 text-white flex items-center justify-center flex-shrink-0 hover:bg-white/10 transition-colors"
-                  title="Thêm ảnh"
+                  className="w-14 h-14 rounded-lg border border-dashed border-white/40 text-white flex items-center justify-center shrink-0 hover:bg-white/10 transition-colors"
+                  title={t('AddPhotos')}
+                  aria-label={t('AddPhotos')}
                 >
                   <i className="pi pi-plus text-sm" />
                 </button>
@@ -632,10 +738,20 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
             </div>
           </div>
 
-          {/* right: controls */}
-          <div className="border-l p-4 space-y-4">
+          {/* Right: controls */}
+          <div
+            className="border-t lg:border-t-0 lg:border-l p-4 space-y-5 overflow-y-auto"
+            style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-secondary)' }}
+          >
             <div>
-              <div className="text-sm font-semibold mb-2">Zoom</div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                  {t('Zoom')}
+                </span>
+                <span className="text-xs font-mono" style={{ color: 'var(--text-secondary)' }}>
+                  {zoom.toFixed(1)}x
+                </span>
+              </div>
               <input
                 type="range"
                 min={1}
@@ -643,35 +759,39 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
                 step={0.01}
                 value={zoom}
                 onChange={(e) => setZoom(Number(e.target.value))}
-                className="w-full"
+                className="w-full accent-[var(--primary)]"
               />
             </div>
 
             <div className="space-y-2">
-              <div className="text-sm font-semibold">Tỷ lệ</div>
-              <div className="flex gap-2 flex-wrap">
-                {(['square', 'portrait', 'landscape'] as AspectKey[]).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setAspectKey(k)}
-                    className="px-3 py-1 rounded-full border text-sm"
-                    style={{
-                      borderColor: aspectKey === k ? 'var(--primary)' : 'var(--border)',
-                      backgroundColor: aspectKey === k
-                        ? (('var(--primary-color)' as any)?.replace?.(')', ', 0.1)') || 'rgba(59,130,246,0.1)')
-                        : 'transparent',
-                    }}
-                  >
-                    {k === 'square' ? '1:1' : k === 'portrait' ? '4:5' : '16:9'}
-                  </button>
-                ))}
+              <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                {t('AspectRatio')}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(['square', 'portrait', 'landscape'] as AspectKey[]).map((k) => {
+                  const active = aspectKey === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setAspectKey(k)}
+                      className="px-3 py-2 rounded-xl border text-sm font-medium transition-colors"
+                      style={{
+                        borderColor: active ? 'var(--primary)' : 'var(--border)',
+                        backgroundColor: active ? 'var(--primary-subtle)' : 'transparent',
+                        color: active ? 'var(--primary)' : 'var(--text)',
+                      }}
+                    >
+                      {k === 'square' ? '1:1' : k === 'portrait' ? '4:5' : '16:9'}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="pt-2 space-y-2">
+            <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--border)' }}>
               <Button
-                label="Xoá ảnh này"
+                label={t('RemovePhoto')}
                 icon="pi pi-trash"
                 className="p-button-text p-button-danger w-full"
                 onClick={() => removeMediaAt(activeIndex)}
@@ -681,54 +801,74 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
         </div>
       )}
 
-      {/* STEP 3: details */}
+      {/* STEP 3: Details */}
       {step === 3 && (
-        <div className="h-[calc(90vh-60px)] grid grid-cols-1 lg:grid-cols-[1fr_360px]">
-          {/* Left preview like IG */}
-          <div className="bg-black flex items-center justify-center p-4">
-            <div className="w-full max-w-[520px]">
-              <Galleria
-                value={media.map((f, idx) => ({ url: displayUrls[idx], name: f.name }))}
-                numVisible={5}
-                circular
-                showItemNavigators
-                showThumbnails
-                item={(item) => (
-                  <div className="w-full flex items-center justify-center" style={{ aspectRatio: '1/1' }}>
-                    <img
-                      src={item.url || ''}
-                      alt={item.name || ''}
-                      className="w-full h-full object-contain cursor-pointer"
-                      onClick={() => openLightboxOriginal(displayUrls.indexOf(item.url || '') >= 0 ? displayUrls.indexOf(item.url || '') : 0)}
-                    />
-                  </div>
-                )}
-                thumbnail={(item) => (
-                  <img
-                    src={item.url || ''}
-                    alt={item.name || ''}
-                    style={{ width: '80px', height: '80px', objectFit: 'cover' }}
-                  />
-                )}
-                style={{ width: '100%' }}
-              />
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_360px] overflow-hidden">
+          {/* Left preview */}
+          <div className="bg-black flex flex-col items-center justify-center p-4 overflow-hidden min-h-[260px]">
+            {media.length > 0 ? (
+              <div className="w-full max-w-[500px] flex flex-col items-center">
+                <Galleria
+                  value={media.map((f, idx) => ({ url: displayUrls[idx], name: f.name }))}
+                  numVisible={5}
+                  circular
+                  showItemNavigators={media.length > 1}
+                  showThumbnails={media.length > 1}
+                  item={(item) => (
+                    <div className="w-full flex items-center justify-center" style={{ aspectRatio: ASPECTS[aspectKey], maxHeight: '52vh' }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={item.url || ''}
+                        alt={item.name || ''}
+                        className="w-full h-full object-contain cursor-pointer"
+                        onClick={() => {
+                          const idx = displayUrls.indexOf(item.url || '');
+                          openLightboxOriginal(idx >= 0 ? idx : 0);
+                        }}
+                      />
+                    </div>
+                  )}
+                  thumbnail={(item) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={item.url || ''} alt={item.name || ''} style={{ width: '64px', height: '64px', objectFit: 'cover' }} />
+                  )}
+                  style={{ width: '100%' }}
+                />
 
-              <div className="mt-3 flex gap-2 justify-end">
-                <Button label="Chỉnh crop" className="p-button-outlined" onClick={() => setStep(2)} />
-                <Button label="Thêm ảnh" icon="pi pi-plus" onClick={triggerFilePicker} />
+                <div className="mt-3 flex gap-2 justify-end w-full">
+                  <Button label={t('EditCrop')} icon="pi pi-crop" size="small" outlined onClick={() => setStep(2)} />
+                  <Button label={t('AddPhotos')} icon="pi pi-plus" size="small" onClick={triggerFilePicker} />
+                </div>
               </div>
-            </div>
+            ) : (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={triggerFilePicker}
+                onKeyDown={(e) => e.key === 'Enter' && triggerFilePicker()}
+                className="w-full max-w-sm border-2 border-dashed border-white/25 rounded-2xl p-8 text-center text-white/80 hover:border-white/50 hover:bg-white/5 transition-colors cursor-pointer space-y-2"
+              >
+                <i className="pi pi-images text-3xl opacity-70" />
+                <div className="text-sm font-medium">{t('UploadPhotos')}</div>
+                <div className="text-xs opacity-60">{t('OrSelect')}</div>
+              </div>
+            )}
           </div>
 
           {/* Right meta form */}
-          <div className="border-l p-4 space-y-5 overflow-y-auto">
+          <div
+            className="border-t lg:border-t-0 lg:border-l p-4 space-y-5 overflow-y-auto"
+            style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-secondary)' }}
+          >
             <div>
-              <label className="block text-sm font-semibold mb-1">Caption</label>
+              <label className="block text-sm font-semibold mb-1.5" style={{ color: 'var(--text)' }}>
+                {t('CaptionLabel')}
+              </label>
               <textarea
                 value={caption}
                 onChange={(e) => setCaption(e.target.value)}
-                placeholder="Viết caption..."
-                className="w-full p-3 border rounded-lg"
+                placeholder={t('Caption')}
+                className="w-full p-3 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/40"
                 style={{
                   backgroundColor: 'var(--input-bg)',
                   borderColor: 'var(--input-border)',
@@ -737,89 +877,119 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
                 maxLength={2200}
                 rows={4}
               />
-              <div className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+              <div className="text-xs mt-1 text-right" style={{ color: 'var(--text-secondary)' }}>
                 {caption.length}/2200
               </div>
             </div>
 
             <div>
-              <label className="block text-sm font-semibold mb-1">Tags</label>
+              <label className="block text-sm font-semibold mb-1.5" style={{ color: 'var(--text)' }}>
+                {t('TagsLabel')}
+              </label>
               <Chips
                 value={tags}
-                onChange={(e) => setTags((e.value || []).filter((t: string) => t.trim() !== ''))}
+                onChange={(e) => setTags((e.value || []).filter((tag: string) => tag.trim() !== ''))}
                 separator=","
-                placeholder="Nhập tag, bấm Enter hoặc dấu ,"
+                placeholder={t('AddTags')}
                 className="w-full"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-semibold mb-2">Privacy</label>
+              <label className="block text-sm font-semibold mb-2" style={{ color: 'var(--text)' }}>
+                {t('Privacy')}
+              </label>
               <div className="grid grid-cols-1 gap-2">
-                {PRIVACY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setPrivacyLevel(opt.value)}
-                    className="border rounded-lg p-3 text-left transition-colors"
-                    style={{
-                      borderColor: privacyLevel === opt.value ? 'var(--primary)' : 'var(--border)',
-                      backgroundColor: privacyLevel === opt.value
-                        ? (('var(--primary-color)' as any)?.replace?.(')', ', 0.1)') || 'rgba(59,130,246,0.1)')
-                        : 'transparent',
-                    }}
-                  >
-                    <div className="font-semibold">{opt.label}</div>
-                    <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>{opt.description}</div>
-                  </button>
-                ))}
+                {privacyOptions.map((opt) => {
+                  const active = privacyLevel === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setPrivacyLevel(opt.value)}
+                      className="flex items-center gap-3 border rounded-xl p-3 text-left transition-colors"
+                      style={{
+                        borderColor: active ? 'var(--primary)' : 'var(--border)',
+                        backgroundColor: active ? 'var(--primary-subtle)' : 'transparent',
+                      }}
+                    >
+                      <div
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: active ? 'var(--primary)' : 'var(--bg-hover)',
+                          color: active ? '#fff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        <i className={`${opt.icon} text-sm`} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                          {opt.label}
+                        </div>
+                        <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                          {opt.description}
+                        </div>
+                      </div>
+                      {active && <i className="pi pi-check text-sm" style={{ color: 'var(--primary)' }} />}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div>
-              <label className="block text-sm font-semibold mb-1">Vị trí</label>
+              <label className="block text-sm font-semibold mb-1.5" style={{ color: 'var(--text)' }}>
+                {t('LocationLabel')}
+              </label>
               <LocationIQAutoComplete
                 apiKey={process.env.NEXT_PUBLIC_LOCATIONIQ_API_KEY || ''}
                 onSelect={(place) => setSelectedPlace(place)}
-                placeholder="Nhập địa chỉ..."
+                placeholder={t('AddLocation')}
                 className="mb-2"
               />
               {selectedPlace && (
                 <div
-                  className="p-3 rounded-lg text-sm"
-                  style={{ backgroundColor: (('var(--primary-color)' as any)?.replace?.(')', ', 0.1)') || 'rgba(59,130,246,0.1)') }}
+                  className="p-3 rounded-xl text-sm border flex items-start justify-between gap-2"
+                  style={{ backgroundColor: 'var(--primary-subtle)', borderColor: 'var(--primary)' }}
                 >
-                  <div className="font-semibold">{selectedPlace.placeName}</div>
-                  <div className="mt-1">
-                    <span className="font-semibold">Tọa độ:</span> {selectedPlace.coordinates.join(', ')}
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate" style={{ color: 'var(--text)' }}>
+                      {selectedPlace.placeName}
+                    </div>
+                    <div className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      <span className="font-medium">{t('Coordinates')}:</span> {selectedPlace.coordinates.join(', ')}
+                    </div>
+                    <div className="mt-1 text-xs">
+                      <a
+                        href={`https://www.google.com/maps?q=${selectedPlace.coordinates[1]},${selectedPlace.coordinates[0]}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline break-words"
+                        style={{ color: 'var(--primary)' }}
+                      >
+                        {selectedPlace.fullAddress}
+                      </a>
+                    </div>
                   </div>
-                  <div className="mt-1">
-                    <a
-                      href={`https://www.google.com/maps?q=${selectedPlace.coordinates[1]},${selectedPlace.coordinates[0]}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline"
-                      style={{ color: 'var(--primary)' }}
-                    >
-                      {selectedPlace.fullAddress}
-                    </a>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlace(null)}
+                    className="opacity-60 hover:opacity-100 shrink-0"
+                    style={{ color: 'var(--text)' }}
+                    aria-label={t('Cancel')}
+                  >
+                    <i className="pi pi-times text-xs" />
+                  </button>
                 </div>
               )}
             </div>
 
-            <div className="pt-2 flex gap-2">
-              <Button
-                label="Huỷ"
-                className="p-button-text"
-                onClick={() => {
-                  resetAll();
-                  onHide();
-                }}
-              />
+            <div className="pt-2 flex items-center gap-2 border-t" style={{ borderColor: 'var(--border)' }}>
+              <Button label={t('Cancel')} className="p-button-text" onClick={handleClose} disabled={uploading} />
               <span className="flex-1" />
               <Button
-                label={uploading ? 'Đang đăng...' : 'Chia sẻ'}
+                label={uploading ? t('Sharing') : t('Share')}
+                icon={uploading ? 'pi pi-spin pi-spinner' : 'pi pi-send'}
                 onClick={sharePostSafe}
                 disabled={uploading}
               />
@@ -838,7 +1008,7 @@ const InstagramPostDialog: React.FC<InstagramPostDialogProps> = ({ visible, onHi
           showThumbnails
           item={lightboxItemTemplate}
           thumbnail={lightboxThumbnailTemplate}
-          onHide={closeLightbox}
+          onHide={() => setLightboxActive(false)}
           style={{ background: 'rgba(0,0,0,0.9)' }}
         />
       )}

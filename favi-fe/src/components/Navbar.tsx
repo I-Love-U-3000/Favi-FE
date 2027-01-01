@@ -12,6 +12,7 @@ import { useTranslations } from "next-intl";
 
 export default function Navbar() {
   const t = useTranslations("Navbar");
+  const tCreate = useTranslations("CreateMenu");
   const pathname = usePathname();
   const { isAuthenticated, isAdmin, user, logout } = useAuth();
   const me = useProfile(user?.id);
@@ -65,10 +66,10 @@ export default function Navbar() {
   }, [isAuthenticated, isAdmin, t]);
 
   const createMenuItems = useMemo(() => [
-    { label: "New Post", icon: "pi pi-image", command: () => openPostComposer() },
-    { label: "New Collection", icon: "pi pi-folder", command: () => openCollectionComposer() },
-    { label: "New Story", icon: "pi pi-circle-on", command: () => openStoryComposer() },
-  ], [openPostComposer, openCollectionComposer, openStoryComposer]);
+    { label: tCreate("CreatePost"), icon: "pi pi-image", command: () => openPostComposer() },
+    { label: tCreate("CreateCollection"), icon: "pi pi-folder", command: () => openCollectionComposer() },
+    { label: tCreate("CreateStory"), icon: "pi pi-bolt", command: () => openStoryComposer() },
+  ], [openPostComposer, openCollectionComposer, openStoryComposer, tCreate]);
 
   const handleCreateClick = (event: React.MouseEvent) => {
     menuRef.current?.toggle(event);

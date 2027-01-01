@@ -5,11 +5,11 @@ import { Dialog } from "primereact/dialog";
 import { Button } from "primereact/button";
 import { InputText } from "primereact/inputtext";
 import { InputTextarea } from "primereact/inputtextarea";
-import { RadioButton } from "primereact/radiobutton";
 import { useTranslations } from "next-intl";
 
 import collectionAPI from "@/lib/api/collectionAPI";
 import { useAuth } from "@/components/AuthProvider";
+import { useOverlay } from "@/components/RootProvider";
 import { PrivacyLevel, CollectionResponse } from "@/types";
 
 /* ==================== Image compression helpers ==================== */
@@ -35,18 +35,16 @@ async function compressIfNeeded(file: File): Promise<File> {
 
   try {
     const img = await loadImage(file);
-
-    // Scale down if too large
     const scaleBySize = Math.sqrt(MAX_TARGET_BYTES / file.size);
     const scaleByDim = Math.min(1, MAX_DIMENSION / Math.max(img.width, img.height));
     const scale = Math.min(scaleBySize, scaleByDim, 1);
 
     if (!isFinite(scale) || scale >= 1) return file;
 
-    const canvas = document.createElement('canvas');
+    const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(img.width * scale));
     canvas.height = Math.max(1, Math.round(img.height * scale));
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext("2d");
     if (!ctx) return file;
 
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -55,17 +53,18 @@ async function compressIfNeeded(file: File): Promise<File> {
       canvas.toBlob(
         (blob) => {
           if (!blob) return resolve(file);
-          const next = new File([blob], file.name.replace(/\.[^/.]+$/, '_scaled.jpg'), {
-            type: blob.type || 'image/jpeg',
-          });
-          resolve(next);
+          resolve(
+            new File([blob], file.name.replace(/\.[^/.]+$/, "_scaled.jpg"), {
+              type: blob.type || "image/jpeg",
+            })
+          );
         },
-        'image/jpeg',
+        "image/jpeg",
         0.92
       );
     });
   } catch (e) {
-    console.error('Image compression failed:', e);
+    console.error("Image compression failed:", e);
     return file;
   }
 }
@@ -77,14 +76,6 @@ interface CollectionDialogProps {
   onSuccess?: () => void;
 }
 
-const PRIVACY_OPTIONS = [
-  { value: PrivacyLevel.Public, labelKey: "Public", descriptionKey: "PublicDescription" },
-  { value: PrivacyLevel.Followers, labelKey: "Followers", descriptionKey: "FollowersDescription" },
-  { value: PrivacyLevel.Private, labelKey: "Private", descriptionKey: "PrivateDescription" },
-];
-
-const DEFAULT_COVER_IMAGE = "https://via.placeholder.com/800x400/6366f1/ffffff?text=Collection+Cover";
-
 export default function CollectionDialog({
   visible,
   onHide,
@@ -92,42 +83,71 @@ export default function CollectionDialog({
   onSuccess,
 }: CollectionDialogProps) {
   const { user } = useAuth();
+  const { showToast } = useOverlay();
   const t = useTranslations("CollectionDialog");
   const isEditMode = !!collection;
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [privacyLevel, setPrivacyLevel] = useState(PrivacyLevel.Public);
-  const [coverImageUrl, setCoverImageUrl] = useState(DEFAULT_COVER_IMAGE);
+  const [privacyLevel, setPrivacyLevel] = useState<PrivacyLevel>(PrivacyLevel.Public);
+  const [coverImageUrl, setCoverImageUrl] = useState<string>("");
   const [coverImageFile, setCoverImageFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const previewObjectUrlRef = useRef<string | null>(null);
+
+  const privacyOptions = useMemo(
+    () => [
+      { value: PrivacyLevel.Public, icon: "pi pi-globe", label: t("Public"), description: t("PublicDescription") },
+      { value: PrivacyLevel.Followers, icon: "pi pi-users", label: t("Followers"), description: t("FollowersDescription") },
+      { value: PrivacyLevel.Private, icon: "pi pi-lock", label: t("Private"), description: t("PrivateDescription") },
+    ],
+    [t]
+  );
+
+  const revokePreviewUrl = () => {
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current);
+      previewObjectUrlRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (visible) {
+      revokePreviewUrl();
+      setFormError(null);
+      setIsDragging(false);
       if (collection) {
         setTitle(collection.title || "");
         setDescription(collection.description || "");
         setPrivacyLevel(collection.privacyLevel ?? PrivacyLevel.Public);
-        setCoverImageUrl(collection.coverImageUrl || DEFAULT_COVER_IMAGE);
+        setCoverImageUrl(collection.coverImageUrl || "");
         setCoverImageFile(null);
       } else {
         setTitle("");
         setDescription("");
         setPrivacyLevel(PrivacyLevel.Public);
-        setCoverImageUrl(DEFAULT_COVER_IMAGE);
+        setCoverImageUrl("");
         setCoverImageFile(null);
       }
     }
+    return () => {
+      if (!visible) revokePreviewUrl();
+    };
   }, [visible, collection]);
 
   const reset = () => {
+    revokePreviewUrl();
     setTitle("");
     setDescription("");
     setPrivacyLevel(PrivacyLevel.Public);
-    setCoverImageUrl(DEFAULT_COVER_IMAGE);
+    setCoverImageUrl("");
     setCoverImageFile(null);
+    setIsDragging(false);
     setLoading(false);
+    setFormError(null);
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -138,17 +158,23 @@ export default function CollectionDialog({
 
   const save = async () => {
     if (!title.trim()) {
-      alert("Title is required");
+      setFormError(t("ValidationTitleRequired"));
       return;
     }
 
     if (!user?.id) {
-      alert("User not authenticated");
+      setFormError(t("ValidationAuthRequired"));
+      showToast({
+        severity: "warn",
+        summary: t("ErrorTitle"),
+        detail: t("ValidationAuthRequired"),
+      });
       return;
     }
 
     try {
       setLoading(true);
+      setFormError(null);
 
       const payload = {
         title: title.trim(),
@@ -159,18 +185,31 @@ export default function CollectionDialog({
 
       if (isEditMode && collection) {
         await collectionAPI.update(collection.id, payload);
-        alert("Collection updated successfully!");
+        showToast({
+          severity: "success",
+          summary: t("SuccessTitle"),
+          detail: t("UpdateSuccess"),
+        });
       } else {
         await collectionAPI.create(payload);
-        alert("Collection created successfully!");
+        showToast({
+          severity: "success",
+          summary: t("SuccessTitle"),
+          detail: t("CreateSuccess"),
+        });
       }
 
       reset();
       onSuccess?.();
       onHide();
     } catch (error: any) {
-      console.error("Error saving collection:", error);
-      alert(error?.error || error?.message || "Failed to save collection");
+      const message = error?.error || error?.message || t("SaveError");
+      setFormError(message);
+      showToast({
+        severity: "error",
+        summary: t("ErrorTitle"),
+        detail: message,
+      });
     } finally {
       setLoading(false);
     }
@@ -178,92 +217,166 @@ export default function CollectionDialog({
 
   const pickFile = () => fileRef.current?.click();
 
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-
-    // Validate file type
+  const processCoverFile = async (f: File) => {
     if (!f.type.startsWith("image/")) {
-      alert("Please select an image file");
+      setFormError(t("ValidationImageOnly"));
       return;
     }
 
     try {
-      // Compress image if needed (same algorithm as post upload)
+      setFormError(null);
       const processedFile = await compressIfNeeded(f);
-
-      // Show compression info if file was compressed
-      if (processedFile.size < f.size) {
-        const originalMB = (f.size / (1024 * 1024)).toFixed(2);
-        const compressedMB = (processedFile.size / (1024 * 1024)).toFixed(2);
-        console.log(`Image compressed: ${originalMB}MB → ${compressedMB}MB`);
-      }
-
-      setCoverImageFile(processedFile);
+      revokePreviewUrl();
       const url = URL.createObjectURL(processedFile);
+      previewObjectUrlRef.current = url;
+      setCoverImageFile(processedFile);
       setCoverImageUrl(url);
-    } catch (error) {
-      console.error("Error processing image:", error);
-      alert("Failed to process image. Please try another file.");
+    } catch {
+      setFormError(t("ProcessError"));
     }
   };
 
-  const removeCoverImage = () => {
-    setCoverImageFile(null);
-    setCoverImageUrl(DEFAULT_COVER_IMAGE);
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    await processCoverFile(f);
     if (fileRef.current) fileRef.current.value = "";
   };
 
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    const f = e.dataTransfer.files?.[0];
+    if (!f) return;
+    await processCoverFile(f);
+  };
+
+  const removeCoverImage = () => {
+    revokePreviewUrl();
+    setCoverImageFile(null);
+    setCoverImageUrl(isEditMode && collection?.coverImageUrl ? collection.coverImageUrl : "");
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const headerNode = (
+    <div className="flex items-center gap-2.5">
+      <div
+        className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
+        style={{ backgroundColor: "var(--primary)" }}
+      >
+        <i className={`pi ${isEditMode ? "pi-pencil" : "pi-folder-plus"} text-sm`} />
+      </div>
+      <div>
+        <h3 className="text-base font-semibold" style={{ color: "var(--text)" }}>
+          {isEditMode ? t("EditTitle") : t("CreateTitle")}
+        </h3>
+        <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+          {isEditMode ? t("EditSubtitle") : t("CreateSubtitle")}
+        </p>
+      </div>
+    </div>
+  );
+
   return (
     <Dialog
-      header={isEditMode ? t("EditTitle") : t("CreateTitle")}
+      header={headerNode}
       visible={visible}
       onHide={handleHide}
-      style={{ width: 640, maxWidth: "95vw" }}
-      className="rounded-xl"
+      modal
+      style={{ width: 600, maxWidth: "95vw" }}
+      className="rounded-2xl overflow-hidden shadow-2xl"
       footer={
         <div className="flex justify-end gap-2">
           <Button label={t("Cancel")} className="p-button-text" onClick={handleHide} disabled={loading} />
-          <Button label={loading ? t("Saving") : isEditMode ? t("Update") : t("Create")} onClick={save} disabled={loading || !title.trim()} />
+          <Button
+            label={loading ? t("Saving") : isEditMode ? t("Update") : t("Create")}
+            icon={loading ? "pi pi-spin pi-spinner" : isEditMode ? "pi pi-check" : "pi pi-plus"}
+            onClick={save}
+            disabled={loading || !title.trim()}
+          />
         </div>
       }
     >
       <div className="space-y-4">
-        {/* Cover Image Preview */}
+        {/* Inline error banner */}
+        {formError && (
+          <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 text-sm flex items-center gap-2">
+            <i className="pi pi-exclamation-circle shrink-0" />
+            <span className="flex-1">{formError}</span>
+            <button type="button" onClick={() => setFormError(null)} className="opacity-70 hover:opacity-100">
+              <i className="pi pi-times text-xs" />
+            </button>
+          </div>
+        )}
+
+        {/* Cover Image */}
         <div>
-          <div className="text-sm mb-2 font-semibold">{t("CoverImage")}</div>
-          <div className="relative">
-            <div
-              className="w-full h-32 rounded-lg bg-cover bg-center flex items-center justify-center"
-              style={{
-                backgroundImage: `url(${coverImageUrl})`,
-                backgroundColor: "var(--bg-secondary)",
-              }}
-            >
-              {coverImageUrl === DEFAULT_COVER_IMAGE && (
-                <span className="text-sm" style={{ color: "var(--text-secondary)" }}>{t("NoCoverImage")}</span>
-              )}
-            </div>
+          <label className="block text-sm font-semibold mb-1.5" style={{ color: "var(--text)" }}>
+            {t("CoverImage")}
+          </label>
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={pickFile}
+            onKeyDown={(e) => e.key === "Enter" && pickFile()}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            className="relative w-full h-36 rounded-xl border-2 border-dashed overflow-hidden flex items-center justify-center cursor-pointer transition-colors"
+            style={{
+              borderColor: isDragging ? "var(--primary)" : "var(--border)",
+              backgroundColor: isDragging ? "var(--primary-subtle)" : "var(--bg)",
+            }}
+          >
+            {coverImageUrl ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={coverImageUrl} alt={t("CoverImage")} className="w-full h-full object-cover" />
+                <div className="absolute inset-0 bg-black/30 opacity-0 hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <span className="px-3 py-1.5 rounded-full bg-black/70 text-white text-xs font-medium flex items-center gap-1.5">
+                    <i className="pi pi-image text-xs" />
+                    {t("ChooseFile")}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="text-center space-y-1.5 px-4" style={{ color: "var(--text-secondary)" }}>
+                <i className="pi pi-image text-2xl opacity-70" />
+                <div className="text-sm">{t("NoCoverImage")}</div>
+              </div>
+            )}
             {coverImageFile && (
               <button
                 type="button"
-                onClick={removeCoverImage}
-                className="absolute top-2 right-2 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 transition-colors"
-                title="Remove cover image"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  removeCoverImage();
+                }}
+                className="absolute top-2 right-2 w-7 h-7 rounded-full bg-red-600/90 text-white hover:bg-red-600 grid place-items-center shadow-md transition-transform hover:scale-110"
+                title={t("RemoveCoverImage")}
+                aria-label={t("RemoveCoverImage")}
               >
-                <i className="pi pi-times text-sm" />
+                <i className="pi pi-times text-xs" />
               </button>
             )}
           </div>
-        </div>
-
-        {/* File Upload */}
-        <div>
-          <div className="text-sm mb-2 font-semibold">{t("UploadCoverImage")}</div>
-          <div className="flex gap-2">
-            <Button label={t("ChooseFile")} icon="pi pi-image" onClick={pickFile} outlined />
+          <div className="mt-2 flex items-center gap-2">
+            <Button label={t("ChooseFile")} icon="pi pi-image" size="small" outlined onClick={pickFile} type="button" />
             {coverImageFile && (
-              <span className="text-sm flex items-center" style={{ color: "var(--text-secondary)" }}>
+              <span className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
                 {coverImageFile.name}
               </span>
             )}
@@ -273,75 +386,82 @@ export default function CollectionDialog({
 
         {/* Title */}
         <div>
-          <div className="text-sm mb-2 font-semibold">
-            {t("Title")} <span className="text-red-500">*</span>
-          </div>
+          <label className="block text-sm font-semibold mb-1.5" style={{ color: "var(--text)" }}>
+            {t("CollectionName")} <span className="text-red-500">*</span>
+          </label>
           <InputText
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="w-full"
-            placeholder="e.g. Minimalist Interiors"
+            placeholder={t("CollectionNamePlaceholder")}
             maxLength={100}
           />
-          <div className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
+          <div className="text-xs mt-1 text-right" style={{ color: "var(--text-secondary)" }}>
             {title.length}/100
           </div>
         </div>
 
         {/* Description */}
         <div>
-          <div className="text-sm mb-2 font-semibold">{t("Description")}</div>
+          <label className="block text-sm font-semibold mb-1.5" style={{ color: "var(--text)" }}>
+            {t("Description")}
+          </label>
           <InputTextarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            rows={4}
+            rows={3}
             className="w-full"
-            placeholder="Describe your collection..."
+            placeholder={t("DescriptionPlaceholder")}
             maxLength={500}
           />
-          <div className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
+          <div className="text-xs mt-1 text-right" style={{ color: "var(--text-secondary)" }}>
             {description.length}/500
           </div>
         </div>
 
         {/* Privacy Level */}
         <div>
-          <div className="text-sm mb-2 font-semibold">{t("Privacy")}</div>
+          <label className="block text-sm font-semibold mb-2" style={{ color: "var(--text)" }}>
+            {t("Privacy")}
+          </label>
           <div className="grid grid-cols-1 gap-2">
-            {PRIVACY_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setPrivacyLevel(opt.value)}
-                className="border rounded-lg p-3 text-left transition-colors"
-                style={{
-                  borderColor: privacyLevel === opt.value ? "var(--primary)" : "var(--border)",
-                  backgroundColor:
-                    privacyLevel === opt.value
-                      ? ("var(--primary-color)" as any)?.replace?.(")", ", 0.1)") || "rgba(59,130,246,0.1)"
-                      : "transparent",
-                }}
-              >
-                <div className="flex items-center gap-2">
-                  <RadioButton
-                    value={opt.value}
-                    name="privacyLevel"
-                    checked={privacyLevel === opt.value}
-                    onChange={() => setPrivacyLevel(opt.value)}
-                  />
-                  <div>
-                    <div className="font-semibold">{t(opt.labelKey)}</div>
+            {privacyOptions.map((opt) => {
+              const active = privacyLevel === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setPrivacyLevel(opt.value)}
+                  className="flex items-center gap-3 border rounded-xl p-3 text-left transition-colors"
+                  style={{
+                    borderColor: active ? "var(--primary)" : "var(--border)",
+                    backgroundColor: active ? "var(--primary-subtle)" : "transparent",
+                  }}
+                >
+                  <div
+                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: active ? "var(--primary)" : "var(--bg-hover)",
+                      color: active ? "#fff" : "var(--text-secondary)",
+                    }}
+                  >
+                    <i className={`${opt.icon} text-sm`} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold" style={{ color: "var(--text)" }}>
+                      {opt.label}
+                    </div>
                     <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                      {t(opt.descriptionKey)}
+                      {opt.description}
                     </div>
                   </div>
-                </div>
-              </button>
-            ))}
+                  {active && <i className="pi pi-check text-sm" style={{ color: "var(--primary)" }} />}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
     </Dialog>
   );
 }
-

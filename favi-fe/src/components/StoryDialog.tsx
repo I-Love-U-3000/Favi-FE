@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Dialog } from "primereact/dialog";
 import { Button } from "primereact/button";
-import { RadioButton } from "primereact/radiobutton";
 import Cropper, { Area } from "react-easy-crop";
+import { useTranslations } from "next-intl";
 
 import storyAPI from "@/lib/api/storyAPI";
 import { useAuth } from "@/components/AuthProvider";
+import { useOverlay } from "@/components/RootProvider";
 import { PrivacyLevel } from "@/types";
 
 interface StoryDialogProps {
@@ -15,12 +16,6 @@ interface StoryDialogProps {
   onHide: () => void;
   onSuccess?: () => void;
 }
-
-const PRIVACY_OPTIONS = [
-  { value: PrivacyLevel.Public, label: "Public", description: "Anyone can view" },
-  { value: PrivacyLevel.Followers, label: "Followers", description: "Only followers can view" },
-  { value: PrivacyLevel.Private, label: "Private", description: "Only you can view" },
-];
 
 // Story aspect ratio (9:16 for stories - typical mobile story format)
 const STORY_ASPECT = 9 / 16;
@@ -42,8 +37,7 @@ function createImage(url: string): Promise<HTMLImageElement> {
 async function loadImage(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   try {
-    const img = await createImage(url);
-    return img;
+    return await createImage(url);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -54,7 +48,6 @@ async function compressIfNeeded(file: File): Promise<File> {
 
   try {
     const img = await loadImage(file);
-
     const scaleBySize = Math.sqrt(MAX_TARGET_BYTES / file.size);
     const scaleByDim = Math.min(1, MAX_DIMENSION / Math.max(img.width, img.height));
     const scale = Math.min(scaleBySize, scaleByDim, 1);
@@ -73,10 +66,11 @@ async function compressIfNeeded(file: File): Promise<File> {
       canvas.toBlob(
         (blob) => {
           if (!blob) return resolve(file);
-          const next = new File([blob], file.name.replace(/\.[^/.]+$/, "_scaled.jpg"), {
-            type: blob.type || "image/jpeg",
-          });
-          resolve(next);
+          resolve(
+            new File([blob], file.name.replace(/\.[^/.]+$/, "_scaled.jpg"), {
+              type: blob.type || "image/jpeg",
+            })
+          );
         },
         "image/jpeg",
         0.92
@@ -87,16 +81,18 @@ async function compressIfNeeded(file: File): Promise<File> {
   }
 }
 
-/** ------------ Story crop preview ------------ */
-async function getCroppedPreviewDataUrl(imageSrc: string, cropPixels: Area, quality = 0.92): Promise<string> {
+async function getCroppedFile(
+  imageSrc: string,
+  cropPixels: Area,
+  originalName: string,
+  quality = 0.92
+): Promise<File | null> {
   const image = await createImage(imageSrc);
-
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(cropPixels.width));
   canvas.height = Math.max(1, Math.round(cropPixels.height));
-
   const ctx = canvas.getContext("2d");
-  if (!ctx) return imageSrc;
+  if (!ctx) return null;
 
   ctx.drawImage(
     image,
@@ -110,7 +106,17 @@ async function getCroppedPreviewDataUrl(imageSrc: string, cropPixels: Area, qual
     canvas.height
   );
 
-  return canvas.toDataURL("image/jpeg", quality);
+  const baseName = originalName.replace(/\.[^/.]+$/, "");
+  return new Promise<File | null>((resolve) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return resolve(null);
+        resolve(new File([blob], `${baseName}_story.jpg`, { type: "image/jpeg" }));
+      },
+      "image/jpeg",
+      quality
+    );
+  });
 }
 
 type Step = 1 | 2;
@@ -121,24 +127,36 @@ export default function StoryDialog({
   onSuccess,
 }: StoryDialogProps) {
   const { requireAuth } = useAuth();
+  const { showToast } = useOverlay();
+  const t = useTranslations("StoryDialog");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<Step>(1);
   const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [mediaPreviewUrl, setMediaPreviewUrl] = useState<string>("");
+  const [isDragging, setIsDragging] = useState(false);
 
   // Crop states
   const [crop, setCrop] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [cropPixels, setCropPixels] = useState<Area | null>(null);
-  const [croppedPreviewUrl, setCroppedPreviewUrl] = useState<string>("");
 
   // Privacy
   const [privacyLevel, setPrivacyLevel] = useState<PrivacyLevel>(PrivacyLevel.Public);
 
   // UI states
   const [uploading, setUploading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const privacyOptions = useMemo(
+    () => [
+      { value: PrivacyLevel.Public, icon: "pi pi-globe", label: t("Public"), description: t("PublicDescription") },
+      { value: PrivacyLevel.Followers, icon: "pi pi-users", label: t("Followers"), description: t("FollowersDescription") },
+      { value: PrivacyLevel.Private, icon: "pi pi-lock", label: t("Private"), description: t("PrivateDescription") },
+    ],
+    [t]
+  );
 
   // Build preview URL when file changes
   useEffect(() => {
@@ -146,111 +164,175 @@ export default function StoryDialog({
       const url = URL.createObjectURL(mediaFile);
       setMediaPreviewUrl(url);
       return () => URL.revokeObjectURL(url);
-    } else {
-      setMediaPreviewUrl("");
-      setCroppedPreviewUrl("");
     }
+    setMediaPreviewUrl("");
   }, [mediaFile]);
 
   const resetAll = useCallback(() => {
     setStep(1);
     setMediaFile(null);
     setMediaPreviewUrl("");
+    setIsDragging(false);
     setCrop({ x: 0, y: 0 });
     setZoom(1);
     setCropPixels(null);
-    setCroppedPreviewUrl("");
     setPrivacyLevel(PrivacyLevel.Public);
     setUploading(false);
+    setFormError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }, []);
 
+  const handleClose = () => {
+    resetAll();
+    onHide();
+  };
+
   const triggerFilePicker = () => fileInputRef.current?.click();
+
+  const handleSelectedFile = async (file: File) => {
+    if (!file.type.startsWith("image/")) {
+      setFormError(t("ValidationImageOnly"));
+      return;
+    }
+
+    if (file.size > MAX_TARGET_BYTES) {
+      try {
+        const processed = await compressIfNeeded(file);
+        if (processed.size > MAX_TARGET_BYTES) {
+          setFormError(t("ValidationSize"));
+          return;
+        }
+        setFormError(null);
+        setMediaFile(processed);
+        setStep(2);
+      } catch {
+        setFormError(t("ProcessError"));
+      }
+      return;
+    }
+
+    setFormError(null);
+    setCrop({ x: 0, y: 0 });
+    setZoom(1);
+    setCropPixels(null);
+    setMediaFile(file);
+    setStep(2);
+  };
 
   const onFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    await handleSelectedFile(file);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
 
-    // Validate file type
-    if (!file.type.startsWith("image/")) {
-      alert("Please select an image file");
-      return;
-    }
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
 
-    try {
-      const processedFile = await compressIfNeeded(file);
-      setMediaFile(processedFile);
-      setStep(2);
-    } catch (error) {
-      console.error("Error processing image:", error);
-      alert("Failed to process image. Please try another file.");
-    }
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    await handleSelectedFile(file);
   };
 
   const onCropComplete = useCallback((_area: Area, areaPixels: Area) => {
     setCropPixels(areaPixels);
   }, []);
 
-  const applyCrop = useCallback(async () => {
-    if (!mediaPreviewUrl || !cropPixels) return;
-    const dataUrl = await getCroppedPreviewDataUrl(mediaPreviewUrl, cropPixels);
-    setCroppedPreviewUrl(dataUrl);
-  }, [mediaPreviewUrl, cropPixels]);
-
-  const goBackFromCrop = () => {
-    setStep(1);
-  };
-
   const shareStorySafe = async () => {
-    if (!requireAuth()) return;
-    if (!mediaFile) return;
-    if (uploading) return;
+    if (!requireAuth()) {
+      showToast({
+        severity: "warn",
+        summary: t("ErrorTitle"),
+        detail: t("AuthRequired"),
+      });
+      return;
+    }
+    if (!mediaFile || uploading) return;
 
     try {
       setUploading(true);
+      setFormError(null);
 
-      // Apply crop to get preview before uploading
-      await applyCrop();
+      // Export cropped image if crop coordinates are available so uploaded story matches preview
+      let fileToUpload = mediaFile;
+      if (mediaPreviewUrl && cropPixels) {
+        const cropped = await getCroppedFile(mediaPreviewUrl, cropPixels, mediaFile.name);
+        if (cropped) fileToUpload = cropped;
+      }
 
-      // Create story with original file (backend handles storage)
-      await storyAPI.create(mediaFile, privacyLevel);
+      await storyAPI.create(fileToUpload, privacyLevel);
 
-      alert("Story created successfully!");
-      resetAll();
+      showToast({
+        severity: "success",
+        summary: t("SuccessTitle"),
+        detail: t("Success"),
+      });
       onSuccess?.();
-      onHide();
+      handleClose();
     } catch (e: any) {
-      console.error("Error creating story:", e);
-      alert(e?.error || e?.message || "Failed to create story");
+      const message = e?.error || e?.message || t("Error");
+      setFormError(message);
+      showToast({
+        severity: "error",
+        summary: t("ErrorTitle"),
+        detail: message,
+      });
     } finally {
       setUploading(false);
     }
   };
 
-  const HeaderBar = () => (
-    <div className="flex items-center justify-between w-full">
-      <style>{`.story-back-btn:hover { background-color: var(--bg) !important; }`}</style>
-      <div className="flex items-center gap-2">
-        {step === 2 && (
+  const headerNode = (
+    <div className="flex items-center justify-between w-full gap-3 pr-2">
+      <div className="flex items-center gap-2.5 min-w-0">
+        {step === 2 ? (
           <button
             type="button"
-            className="px-2 py-1 rounded story-back-btn transition-colors"
-            style={{ color: 'var(--text)' }}
-            onClick={goBackFromCrop}
+            className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+            style={{ color: "var(--text)" }}
+            onClick={() => setStep(1)}
+            aria-label={t("Back")}
+            disabled={uploading}
           >
-            ←
+            <i className="pi pi-arrow-left text-sm" />
           </button>
+        ) : (
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
+            style={{ backgroundColor: "var(--primary)" }}
+          >
+            <i className="pi pi-bolt text-sm" />
+          </div>
         )}
-        <span className="font-semibold" style={{ color: 'var(--text)' }}>
-          {step === 1 ? "Create Story" : "Crop & Edit"}
-        </span>
+        <div className="min-w-0">
+          <h3 className="text-base font-semibold truncate" style={{ color: "var(--text)" }}>
+            {step === 1 ? t("Title") : t("CropTitle")}
+          </h3>
+          <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
+            {step === 1 ? t("Subtitle") : t("CropSubtitle")}
+          </p>
+        </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 shrink-0">
         {step === 2 && (
           <Button
-            label={uploading ? "Sharing..." : "Share Story"}
-            className="p-button-text"
+            label={uploading ? t("Sharing") : t("Share")}
+            icon={uploading ? "pi pi-spin pi-spinner" : "pi pi-send"}
+            size="small"
             onClick={shareStorySafe}
             disabled={uploading || !mediaFile}
           />
@@ -262,78 +344,111 @@ export default function StoryDialog({
   return (
     <Dialog
       visible={visible}
-      onHide={() => {
-        resetAll();
-        onHide();
-      }}
-      header={<HeaderBar />}
-      style={{ width: "95vw", maxWidth: "600px", height: "85vh", maxHeight: "700px" }}
-      className="rounded-xl overflow-hidden"
-      contentClassName="!p-0"
-      headerClassName="!py-2 !px-3 border-b"
+      onHide={handleClose}
+      header={headerNode}
+      modal
+      style={{ width: "95vw", maxWidth: "740px", height: "85vh", maxHeight: "700px" }}
+      className="rounded-2xl overflow-hidden shadow-2xl"
+      contentClassName="!p-0 flex flex-col overflow-hidden"
     >
       {/* Progress bar */}
       {uploading && (
-        <div className="w-full h-1 relative overflow-hidden" style={{ backgroundColor: "var(--border)" }}>
-          <div className="absolute top-0 left-0 h-full animate-pulse" style={{ width: "100%", backgroundColor: "var(--primary)" }} />
+        <div className="w-full h-1 relative overflow-hidden shrink-0" style={{ backgroundColor: "var(--border)" }}>
+          <div className="absolute top-0 left-0 h-full animate-pulse w-full" style={{ backgroundColor: "var(--primary)" }} />
+        </div>
+      )}
+
+      {/* Inline error banner */}
+      {formError && (
+        <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 text-sm flex items-center gap-2 shrink-0">
+          <i className="pi pi-exclamation-circle shrink-0" />
+          <span className="flex-1">{formError}</span>
+          <button type="button" onClick={() => setFormError(null)} className="opacity-70 hover:opacity-100">
+            <i className="pi pi-times text-xs" />
+          </button>
         </div>
       )}
 
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/gif,image/webp,image/*"
         onChange={onFileSelect}
-        style={{ display: "none" }}
+        className="hidden"
       />
 
-      {/* STEP 1: pick media */}
+      {/* STEP 1: Pick media */}
       {step === 1 && (
-        <div className="h-[calc(85vh-60px)] flex flex-col">
-          <div className="flex-1 flex items-center justify-center p-6">
-            {!mediaFile ? (
-              <div
-                className="w-full max-w-xl border-2 border-dashed rounded-xl h-[420px] flex items-center justify-center"
-                style={{ borderColor: "var(--border)", backgroundColor: "var(--bg-secondary, #fff)" }}
-              >
-                <div className="text-center space-y-3" style={{ color: "var(--text-secondary)" }}>
-                  <div className="text-xl font-semibold" style={{ color: "var(--text)" }}>
-                    Share a moment
-                  </div>
-                  <div className="text-sm">Add a photo to your story</div>
-                  <Button label="Choose Photo" icon="pi pi-plus" onClick={triggerFilePicker} />
+        <div className="flex-1 min-h-0 flex items-center justify-center p-6 overflow-y-auto">
+          {!mediaFile ? (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={triggerFilePicker}
+              onKeyDown={(e) => e.key === "Enter" && triggerFilePicker()}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className="w-full max-w-md border-2 border-dashed rounded-2xl h-[380px] flex items-center justify-center cursor-pointer transition-colors"
+              style={{
+                borderColor: isDragging ? "var(--primary)" : "var(--border)",
+                backgroundColor: isDragging ? "var(--primary-subtle)" : "var(--bg)",
+              }}
+            >
+              <div className="text-center space-y-3 px-6" style={{ color: "var(--text-secondary)" }}>
+                <div
+                  className="w-16 h-16 mx-auto rounded-2xl flex items-center justify-center"
+                  style={{ backgroundColor: "var(--primary-subtle)", color: "var(--primary)" }}
+                >
+                  <i className="pi pi-bolt text-3xl" />
                 </div>
-              </div>
-            ) : (
-              <div className="w-full max-w-xl">
-                <div className="flex justify-center">
-                  <img
-                    src={mediaPreviewUrl}
-                    alt="Preview"
-                    className="max-h-[400px] object-contain rounded-lg"
+                <div className="text-lg font-semibold" style={{ color: "var(--text)" }}>
+                  {t("DragDrop")}
+                </div>
+                <div className="text-sm">{t("OrSelect")}</div>
+                <div className="text-xs opacity-75">{t("SupportedFormats")}</div>
+                <div className="pt-2">
+                  <Button
+                    label={t("ChoosePhoto")}
+                    icon="pi pi-plus"
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerFilePicker();
+                    }}
                   />
                 </div>
-
-                <div className="mt-4 flex gap-2 justify-end">
-                  <Button label="Change Photo" icon="pi pi-refresh" onClick={triggerFilePicker} />
-                  <Button label="Continue" onClick={() => setStep(2)} />
-                </div>
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="w-full max-w-sm space-y-4">
+              <div
+                className="relative rounded-2xl overflow-hidden border bg-black flex items-center justify-center"
+                style={{ borderColor: "var(--border)", aspectRatio: STORY_ASPECT, maxHeight: "420px", margin: "0 auto" }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={mediaPreviewUrl} alt="Preview" className="w-full h-full object-contain" />
+              </div>
+
+              <div className="flex gap-2 justify-center">
+                <Button label={t("ChangePhoto")} icon="pi pi-refresh" outlined size="small" onClick={triggerFilePicker} />
+                <Button label={t("Continue")} icon="pi pi-arrow-right" iconPos="right" size="small" onClick={() => setStep(2)} />
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* STEP 2: crop and details */}
+      {/* STEP 2: Crop & privacy */}
       {step === 2 && (
-        <div className="h-[calc(85vh-60px)] grid grid-cols-1 lg:grid-cols-[1fr_300px]">
-          {/* left: crop area */}
-          <div className="relative bg-black flex items-center justify-center">
+        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_300px] overflow-hidden">
+          {/* Left: 9:16 crop area */}
+          <div className="relative bg-black flex items-center justify-center p-4 overflow-hidden min-h-[300px]">
             <div
-              className="relative w-full max-w-[360px]"
+              className="relative w-full max-w-[300px]"
               style={{
                 aspectRatio: STORY_ASPECT,
-                height: "min(75vh, 580px)",
+                maxHeight: "100%",
               }}
             >
               {mediaPreviewUrl && (
@@ -350,33 +465,22 @@ export default function StoryDialog({
                 />
               )}
             </div>
-
-            {/* Privacy overlay at bottom */}
-            <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/80 to-transparent">
-              <div className="text-white text-sm font-semibold mb-2">Privacy</div>
-              <div className="flex gap-2 flex-wrap">
-                {PRIVACY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setPrivacyLevel(opt.value)}
-                    className={`px-3 py-1 rounded-full text-xs border ${
-                      privacyLevel === opt.value
-                        ? "bg-white text-black border-white"
-                        : "bg-transparent text-white border-white/40"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
-          {/* right: controls */}
-          <div className="border-l p-4 space-y-4">
+          {/* Right: controls */}
+          <div
+            className="border-t md:border-t-0 md:border-l p-4 space-y-5 overflow-y-auto"
+            style={{ borderColor: "var(--border)", backgroundColor: "var(--bg-secondary)" }}
+          >
             <div>
-              <div className="text-sm font-semibold mb-2">Zoom</div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-semibold" style={{ color: "var(--text)" }}>
+                  {t("Zoom")}
+                </span>
+                <span className="text-xs font-mono" style={{ color: "var(--text-secondary)" }}>
+                  {zoom.toFixed(1)}x
+                </span>
+              </div>
               <input
                 type="range"
                 min={1}
@@ -384,56 +488,81 @@ export default function StoryDialog({
                 step={0.01}
                 value={zoom}
                 onChange={(e) => setZoom(Number(e.target.value))}
-                className="w-full"
+                className="w-full accent-[var(--primary)]"
               />
             </div>
 
-            <div className="space-y-2">
-              <div className="text-sm font-semibold mb-2">Privacy</div>
+            <div>
+              <div className="text-sm font-semibold mb-2" style={{ color: "var(--text)" }}>
+                {t("Privacy")}
+              </div>
               <div className="grid grid-cols-1 gap-2">
-                {PRIVACY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setPrivacyLevel(opt.value)}
-                    className="border rounded-lg p-3 text-left transition-colors"
-                    style={{
-                      borderColor: privacyLevel === opt.value ? "var(--primary)" : "var(--border)",
-                      backgroundColor:
-                        privacyLevel === opt.value
-                          ? ("var(--primary-color)" as any)?.replace?.(")", ", 0.1)") || "rgba(59,130,246,0.1)"
-                          : "transparent",
-                    }}
-                  >
-                    <div className="flex items-center gap-2">
-                      <RadioButton
-                        value={opt.value}
-                        name="privacyLevel"
-                        checked={privacyLevel === opt.value}
-                        onChange={() => setPrivacyLevel(opt.value)}
-                      />
-                      <div>
-                        <div className="font-semibold">{opt.label}</div>
+                {privacyOptions.map((opt) => {
+                  const active = privacyLevel === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setPrivacyLevel(opt.value)}
+                      className="flex items-center gap-3 border rounded-xl p-3 text-left transition-colors"
+                      style={{
+                        borderColor: active ? "var(--primary)" : "var(--border)",
+                        backgroundColor: active ? "var(--primary-subtle)" : "transparent",
+                      }}
+                    >
+                      <div
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: active ? "var(--primary)" : "var(--bg-hover)",
+                          color: active ? "#fff" : "var(--text-secondary)",
+                        }}
+                      >
+                        <i className={`${opt.icon} text-sm`} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-semibold" style={{ color: "var(--text)" }}>
+                          {opt.label}
+                        </div>
                         <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
                           {opt.description}
                         </div>
                       </div>
-                    </div>
-                  </button>
-                ))}
+                      {active && <i className="pi pi-check text-sm" style={{ color: "var(--primary)" }} />}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="pt-2 space-y-2">
+            {mediaFile && (
+              <div className="text-xs px-3 py-2 rounded-lg border" style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}>
+                <div className="truncate font-medium" style={{ color: "var(--text)" }}>
+                  {mediaFile.name}
+                </div>
+                <div className="mt-0.5">{(mediaFile.size / (1024 * 1024)).toFixed(2)} MB</div>
+              </div>
+            )}
+
+            <div className="pt-2 border-t space-y-2" style={{ borderColor: "var(--border)" }}>
               <Button
-                label="Remove Photo"
+                label={t("ChangePhoto")}
+                icon="pi pi-refresh"
+                outlined
+                className="w-full"
+                onClick={triggerFilePicker}
+                disabled={uploading}
+              />
+              <Button
+                label={t("RemovePhoto")}
                 icon="pi pi-trash"
                 className="p-button-text p-button-danger w-full"
                 onClick={() => {
                   setMediaFile(null);
                   setMediaPreviewUrl("");
+                  setCropPixels(null);
                   setStep(1);
                 }}
+                disabled={uploading}
               />
             </div>
           </div>
